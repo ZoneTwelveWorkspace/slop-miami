@@ -21,6 +21,7 @@ import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { NYCMapSystem } from './nyc-map.js';
 import { attachEmbedApi, announceReady } from './embed-api.js';
+import { VehicleGuide } from './vehicle-guide.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 
@@ -201,6 +202,8 @@ async function initApp() {
 
   // The player's model from an embedding page or ?player=<url> (js/embed-api.js), loaded in the background
   attachEmbedApi(controllerManager);
+  // The arrow over the player's head that points at a vehicle picked in the mode bar (js/vehicle-guide.js)
+  const vehicleGuide = new VehicleGuide(scene, controllerManager);
 
   function savePlayerState() {
     try {
@@ -429,7 +432,43 @@ async function initApp() {
     if (text && elInteractLabel.textContent !== text) elInteractLabel.textContent = text;
   }
 
+  // The mode bar's vehicle buttons: an arrow over the player points at that vehicle (click again, or Walk, to drop it),
+  // with its distance over the button
+  const NOUNS = { car: 'taxi', cyclist: 'bike', helicopter: 'helicopter' };
+  const guideBadges = new Map();
+  modeButtons.forEach((btn) => {
+    const mode = btn.getAttribute('data-mode');
+    if (NOUNS[mode]) {
+      const badge = document.createElement('span');
+      badge.className = 'mode-dist';
+      badge.hidden = true;
+      btn.appendChild(badge);
+      guideBadges.set(mode, badge);
+      btn.title = `Show where the ${NOUNS[mode]} is`;
+    } else {
+      btn.title = 'Stop showing a vehicle';
+    }
+    btn.addEventListener('click', () => {
+      const off = !NOUNS[mode] || mode === controllerManager.activeMode || vehicleGuide.target === mode;
+      vehicleGuide.setTarget(off ? null : mode);
+      renderGuideUI();
+      // keep the keyboard with the city (a focused button would take Space & Enter)
+      btn.blur();
+      renderer.domElement.focus({ preventScroll: true });
+    });
+  });
+  function renderGuideUI() {
+    for (const [mode, badge] of guideBadges) {
+      const on = vehicleGuide.target === mode;
+      badge.closest('.mode-btn').classList.toggle('guiding', on);
+      const d = vehicleGuide.distance;
+      badge.hidden = !on || d == null;
+      if (on && d != null) badge.textContent = d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`;
+    }
+  }
+
   function syncModeUI() {
+    renderGuideUI();
     const mode = controllerManager.activeMode;
     touchControls.setMode(controllerManager.activeMode);
     gamepadControls.reset();
@@ -808,6 +847,7 @@ async function initApp() {
     // Update 3rd-person controllers, camera, signals, traffic & vehicle collisions, building LODs, and dynamic shadow focus
     gamepadControls.update(dt);
     controllerManager.update(dt, elapsed, cameraSystem.initialized ? cameraSystem.currentPos : null);
+    vehicleGuide.update(dt, cameraSystem.camera);
     updateInteractPrompt();
     cameraSystem.update(dt, elapsed);
     streetDetails.signalClock.value = elapsed;
@@ -884,6 +924,7 @@ async function initApp() {
       frameCount = 0;
       fpsTimer = 0;
 
+      renderGuideUI();
       const activeEnt = controllerManager.getActiveEntity();
       const mode = controllerManager.activeMode;
       const mph = Math.round(Math.abs(activeEnt.speed) * 2.237);

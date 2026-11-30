@@ -88,6 +88,8 @@ What changed from the New York original (see [PORTING.md](PORTING.md) for the ma
   graph the traffic drives on, parks, named buildings, elevated freeways and the Metromover / Metrorail guideways.
 - `js/city-config.js`, `js/city-grid.js`, `js/boroughs.js`, `js/landmarks.js`: rewritten for Miami (same exports).
 - `js/palms.js`: palm trees in the parks and along the streets.
+- Get in & out of the taxi, bike & helicopter with E. The mode bar's Drive / Cycle / Fly buttons float an arrow over
+  the player pointing at that vehicle, its distance over the button (`js/vehicle-guide.js`).
 - Biscayne Bay's turquoise water, Miami Beach across the bay, Miami teleports and scenic cameras.
 
 ## License and data
