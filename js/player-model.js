@@ -15,8 +15,77 @@ const CLIP_PATTERNS = {
 };
 // Above this many triangles the model casts no sun shadow (see below)
 const SHADOW_TRIANGLE_LIMIT = 200000;
+// Downloaded models are kept in the browser's Cache Storage (localStorage holds a few MB of text; models run to tens of
+// MB), the last few by URL, so the next visit loads them from disk instead of the network
+const CACHE_NAME = 'slop-miami-player-models';
+const CACHE_KEEP = 5;
 // Speeds (m/s) the clips are authored at, so their feet don't slide: playback rate = speed / authored speed
 const AUTHORED_SPEED = { walk: 1.4, run: 5.0 };
+
+async function openCache() {
+  try {
+    return typeof caches !== 'undefined' ? await caches.open(CACHE_NAME) : null; // (secure contexts only)
+  } catch {
+    return null;
+  }
+}
+
+/** The model file's bytes, from the cache or downloaded (and then cached): { buffer, cached } */
+async function fetchModelBytes(url, onProgress) {
+  const cacheable = /^https?:/.test(url);
+  const cache = cacheable ? await openCache() : null;
+  const hit = cache ? await cache.match(url).catch(() => null) : null;
+  if (hit) {
+    const buffer = await hit.arrayBuffer();
+    onProgress?.(buffer.byteLength, buffer.byteLength);
+    return { buffer, cached: true };
+  }
+  const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`.trim());
+  const total = Number(res.headers.get('content-length')) || 0;
+  let buffer;
+  if (res.body && onProgress) {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.byteLength;
+      onProgress(loaded, total);
+    }
+    const bytes = new Uint8Array(loaded);
+    let at = 0;
+    for (const c of chunks) {
+      bytes.set(c, at);
+      at += c.byteLength;
+    }
+    buffer = bytes.buffer;
+  } else {
+    buffer = await res.arrayBuffer();
+  }
+  if (cache) {
+    try {
+      await cache.put(url, new Response(buffer, { headers: { 'content-type': res.headers.get('content-type') || 'model/gltf-binary' } }));
+      // keep the most recent few (keys come back oldest first)
+      const keys = await cache.keys();
+      for (const k of keys.slice(0, Math.max(0, keys.length - CACHE_KEEP))) await cache.delete(k);
+    } catch {
+      /* out of quota or storage blocked: the model still loads, it just isn't kept */
+    }
+  }
+  return { buffer, cached: false };
+}
+
+/** Empties the model cache. Resolves to the number of models removed. */
+async function clearPlayerModelCache() {
+  const cache = await openCache();
+  if (!cache) return 0;
+  const keys = await cache.keys();
+  for (const k of keys) await cache.delete(k);
+  return keys.length;
+}
 
 /**
  * Loads the model at `url`. Options: height (m), yaw (rotation in radians so the model faces +z; 'auto' turns a model
@@ -27,7 +96,8 @@ async function loadPlayerModel(url, { height = 1.78, yaw = 'auto', onProgress = 
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   loader.setCrossOrigin('anonymous');
-  const gltf = await loader.loadAsync(url, onProgress ? (e) => onProgress(e.loaded, e.lengthComputable ? e.total : 0) : undefined);
+  const { buffer, cached } = await fetchModelBytes(url, onProgress);
+  const gltf = await loader.parseAsync(buffer, THREE.LoaderUtils.extractUrlBase(url));
   const model = gltf.scene || gltf.scenes[0];
   if (!model) throw new Error('the file has no scene');
 
@@ -118,6 +188,7 @@ async function loadPlayerModel(url, { height = 1.78, yaw = 'auto', onProgress = 
     size: { height: size.y, scale },
     yaw: holder.rotation.y,
     triangles: Math.round(triangles),
+    cached,
     castShadow,
     dispose() {
       if (mixer) mixer.stopAllAction();
@@ -126,4 +197,4 @@ async function loadPlayerModel(url, { height = 1.78, yaw = 'auto', onProgress = 
   };
 }
 
-export { loadPlayerModel };
+export { loadPlayerModel, clearPlayerModelCache };

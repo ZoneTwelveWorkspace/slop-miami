@@ -64,6 +64,13 @@ class CameraSystem {
     const canvas = this.domElement;
     const pointers = new Map();
     canvas.style.touchAction = 'none';
+    // Pressing on the city must take the keyboard: preventDefault() below also cancels the browser's focus change, which
+    // inside an <iframe> would leave the keys going to the embedding page
+    canvas.tabIndex = -1;
+    canvas.style.outline = 'none';
+    canvas.addEventListener('pointerdown', () => {
+      if (document.activeElement !== canvas) canvas.focus({ preventScroll: true });
+    });
 
     canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || pointers.size >= 2) return;

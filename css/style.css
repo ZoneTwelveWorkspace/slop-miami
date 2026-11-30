@@ -1516,3 +1516,17 @@ body.touch-enabled .pop-item { min-height: 44px; }
 .model-status-track { display: block; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
 #hud-player-model-fill { display: block; height: 100%; width: 0; background: var(--taxi); transition: width 0.3s ease; }
 .model-status.error #hud-player-model-fill { background: #ff6b5e; width: 100%; }
+
+/* Embedded without the keyboard focus (js/embed-api.js) */
+.focus-hint {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 50;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.focus-hint[hidden] { display: none; }

@@ -23,6 +23,7 @@
     <button type="submit">Set model</button>
     <button id="read" type="button">Read</button>
     <button id="reset" type="button">Built-in person</button>
+    <button id="clear" type="button">Clear cache</button>
     <span id="status">Loading the city…</span>
   </form>
   <iframe id="city" src="./index.html" allow="fullscreen; gamepad" title="Slop Miami"></iframe>
@@ -37,16 +38,18 @@
     const send = (message) => city.contentWindow.postMessage({ target: 'slop-miami', ...message }, '*');
     const show = (s) => {
       const pct = s.status === 'loading' && s.progress != null ? ` ${Math.round(s.progress * 100)}%` : '';
-      status.textContent = `Model: ${s.status}${pct}${s.error ? ` (${s.error})` : ''}`;
+      status.textContent = `Model: ${s.status}${pct}${s.cached ? ' (from cache)' : ''}${s.error ? ` (${s.error})` : ''}`;
     };
 
     document.getElementById('controls').addEventListener('submit', (e) => {
       e.preventDefault();
       // Can be sent right away: the city keeps it until it has loaded
       send({ type: 'setPlayerModel', url: url.value.trim(), requestId: Date.now() });
+      city.focus(); // hand the keyboard back to the game
     });
     document.getElementById('read').addEventListener('click', () => send({ type: 'getPlayerModel', requestId: Date.now() }));
-    document.getElementById('reset').addEventListener('click', () => send({ type: 'setPlayerModel', url: null }));
+    document.getElementById('reset').addEventListener('click', () => { send({ type: 'setPlayerModel', url: null }); city.focus(); });
+    document.getElementById('clear').addEventListener('click', () => send({ type: 'clearModelCache', requestId: Date.now() }));
 
     window.addEventListener('message', (e) => {
       const d = e.data;

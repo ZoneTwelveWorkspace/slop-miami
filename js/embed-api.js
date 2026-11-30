@@ -1,4 +1,4 @@
-import { loadPlayerModel } from './player-model.js';
+import { loadPlayerModel, clearPlayerModelCache } from './player-model.js';
 
 // Embedding API: a page that shows the city in an <iframe> sets & reads the player's model with postMessage, and
 // hears when the city is ready and how the model's download is going. The same model can be given in the page's URL
@@ -19,7 +19,7 @@ const params = new URLSearchParams(location.search);
 const ALLOWED = (params.get('embedOrigin') || '').split(',').map((s) => s.trim()).filter(Boolean);
 const embedded = window.parent !== window;
 
-const state = { url: null, status: 'default', progress: null, error: null, clips: [], yaw: null };
+const state = { url: null, status: 'default', progress: null, error: null, clips: [], yaw: null, cached: false };
 let controllers = null;
 let pendingModel = null; // a model (or null: the built-in person) downloaded before the city was ready, applied by attach
 let request = 0;
@@ -92,7 +92,7 @@ async function setPlayerModel(url, { height, yaw } = {}) {
     notify();
     return { ...state };
   }
-  Object.assign(state, { url: href, status: 'loading', progress: 0, error: null });
+  Object.assign(state, { url: href, status: 'loading', progress: 0, error: null, cached: false });
   notify();
   try {
     const model = await loadPlayerModel(href, {
@@ -114,8 +114,8 @@ async function setPlayerModel(url, { height, yaw } = {}) {
       return { ...state };
     }
     applyModel(model);
-    Object.assign(state, { status: 'loaded', progress: 1, clips: model.clips, yaw: model.yaw, triangles: model.triangles });
-    console.info(`[player] model loaded from ${href} (${model.triangles.toLocaleString()} triangles${model.castShadow ? '' : ', no sun shadow'}, ${model.clips.length} clips, yaw ${model.yaw.toFixed(2)})`);
+    Object.assign(state, { status: 'loaded', progress: 1, clips: model.clips, yaw: model.yaw, triangles: model.triangles, cached: model.cached });
+    console.info(`[player] model loaded from ${href}${model.cached ? ' (from the cache)' : ''} (${model.triangles.toLocaleString()} triangles${model.castShadow ? '' : ', no sun shadow'}, ${model.clips.length} clips, yaw ${model.yaw.toFixed(2)})`);
   } catch (e) {
     if (id !== request) return { ...state };
     Object.assign(state, { status: 'error', error: String(e?.message || e) });
@@ -133,6 +133,8 @@ function onMessage(e) {
   const origin = e.origin && e.origin !== 'null' ? e.origin : '*';
   if (d.type === 'setPlayerModel') {
     setPlayerModel(d.url, d).then((s) => post({ ...snapshot(), ...s, requestId: d.requestId }, replyTo, origin));
+  } else if (d.type === 'clearModelCache') {
+    clearPlayerModelCache().then((removed) => post({ source: 'slop-miami', type: 'modelCacheCleared', removed, requestId: d.requestId }, replyTo, origin));
   } else if (d.type === 'getPlayerModel') {
     post(snapshot({ requestId: d.requestId, ready: !!controllers }), replyTo, origin);
   }
@@ -156,6 +158,20 @@ function announceReady() {
 }
 
 // Same-origin parents (and the console) can also call these directly: iframe.contentWindow.slopMiami.setPlayerModel(url)
-window.slopMiami = { setPlayerModel, getPlayerModel: () => ({ ...state }) };
+window.slopMiami = { setPlayerModel, getPlayerModel: () => ({ ...state }), clearModelCache: clearPlayerModelCache };
+
+// Embedded, the keyboard reaches the city only while its frame has focus: say so when it doesn't (the embedding page's
+// own inputs took it), and hide the hint again once the player clicks into the city
+if (embedded) {
+  const hint = document.createElement('div');
+  hint.className = 'panel focus-hint';
+  hint.textContent = 'Click the city to use the keyboard';
+  hint.hidden = true;
+  const update = () => { hint.hidden = document.hasFocus(); };
+  window.addEventListener('focus', update);
+  window.addEventListener('blur', update);
+  document.body.appendChild(hint); // (module scripts run once the body is parsed)
+  update();
+}
 
 export { attachEmbedApi, announceReady, setPlayerModel };
