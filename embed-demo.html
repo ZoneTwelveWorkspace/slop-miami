@@ -15,7 +15,13 @@
     button[type="submit"] { background: #ffbe14; color: #1a1a1a; border-color: #ffbe14; font-weight: 600; }
     iframe { width: 100%; flex: 1; min-height: 0; border: 0; }
     #status { padding: 0 16px; font-size: 13px; color: #9aa0aa; }
-    pre { margin: 0; padding: 8px 16px; max-height: 22vh; overflow: auto; font-size: 11px; color: #9aa0aa; border-top: 1px solid #222; }
+    /* Messages from the city: toasts top right (below the game's own toolbar), each gone after 3 s */
+    #toasts { position: fixed; top: 84px; right: 16px; z-index: 10; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+    .toast { max-width: min(420px, calc(100vw - 32px)); padding: 8px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.35;
+      background: rgba(16, 18, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(12px); transition: opacity 0.3s ease, transform 0.3s ease; overflow-wrap: anywhere; }
+    .toast.error { border-color: rgba(255, 107, 94, 0.6); }
+    .toast.out { opacity: 0; transform: translateX(12px); }
   </style>
 </head>
 <body>
@@ -28,14 +34,14 @@
     <span id="status">Loading the city…</span>
   </form>
   <iframe id="city" allow="fullscreen; gamepad" title="Slop Miami"></iframe>
-  <pre id="log"></pre>
+  <div id="toasts" aria-live="polite"></div>
   <script>
     // How a page drives the city in an iframe (js/embed-api.js): send { target: 'slop-miami', type, ... }; the city
     // answers & reports with { source: 'slop-miami', type: 'ready' | 'playerModel', ... }.
     const city = document.getElementById('city');
     const url = document.getElementById('model-url');
     const status = document.getElementById('status');
-    const log = document.getElementById('log');
+    const toasts = document.getElementById('toasts');
     const send = (message) => city.contentWindow.postMessage({ target: 'slop-miami', ...message }, '*');
 
     // embed-demo.html?model=<model url>: the city opens with that model on the player (passed on as index.html?player=,
@@ -67,10 +73,65 @@
     document.getElementById('reset').addEventListener('click', () => { send({ type: 'setPlayerModel', url: null }); remember(null); city.focus(); });
     document.getElementById('clear').addEventListener('click', () => send({ type: 'clearModelCache', requestId: Date.now() }));
 
+    // One line per message; a model's download progress keeps updating one toast, and a repeat of the same line just
+    // keeps its toast up. Each disappears 3 s after its last update.
+    const live = new Map(); // key -> { el, timer }
+    function describe(d) {
+      if (d.type === 'ready') return { key: 'ready', text: 'City ready' };
+      if (d.type === 'modelCacheCleared') return { key: 'cache', text: `Model cache cleared (${d.removed} removed)` };
+      if (d.type !== 'playerModel') return null;
+      const name = d.url ? decodeURIComponent(d.url.split('/').pop()).slice(0, 24) : '';
+      switch (d.status) {
+        case 'loading':
+          return { key: 'loading', text: `Loading model ${name}${d.progress != null ? ` · ${Math.round(d.progress * 100)}%` : '…'}` };
+        case 'loaded': {
+          const bits = [d.cached && 'from cache', d.rigged === 'auto' && 'auto-rigged', d.triangles && (d.triangles >= 1e6 ? `${(d.triangles / 1e6).toFixed(2)}M triangles` : `${Math.round(d.triangles / 1000)}k triangles`)].filter(Boolean);
+          return { key: `loaded ${d.url}`, text: `Model loaded ${name}${bits.length ? ` · ${bits.join(' · ')}` : ''}`, ends: 'loading' };
+        }
+        case 'error':
+          return { key: `error ${d.error}`, text: `Model failed: ${d.error}`, error: true, ends: 'loading' };
+        default:
+          return { key: 'default', text: 'Built-in person' };
+      }
+    }
+    function dismiss(key) {
+      const t = live.get(key);
+      if (!t) return;
+      live.delete(key);
+      clearTimeout(t.timer);
+      t.el.classList.add('out');
+      setTimeout(() => t.el.remove(), 300);
+    }
+    function toast(d) {
+      const m = describe(d);
+      if (!m) return;
+      if (m.ends) dismiss(m.ends);
+      let t = live.get(m.key);
+      if (!t) {
+        const el = document.createElement('div');
+        el.className = 'toast';
+        toasts.appendChild(el);
+        t = { el, timer: 0 };
+        live.set(m.key, t);
+        // at most four at a time: the oldest goes
+        while (live.size > 4) {
+          const [oldKey, old] = live.entries().next().value;
+          live.delete(oldKey);
+          clearTimeout(old.timer);
+          old.el.remove();
+        }
+      }
+      t.el.textContent = m.text;
+      t.el.classList.toggle('error', !!m.error);
+      clearTimeout(t.timer);
+      t.timer = setTimeout(() => dismiss(m.key), 3000);
+    }
+
     window.addEventListener('message', (e) => {
       const d = e.data;
       if (!d || d.source !== 'slop-miami') return;
-      log.textContent = `${new Date().toLocaleTimeString()} ${JSON.stringify(d)}\n` + log.textContent.slice(0, 4000);
+      console.log('[slop-miami]', d);
+      toast(d);
       if (d.type === 'ready') show(d.playerModel);
       if (d.type === 'playerModel') show(d);
     });

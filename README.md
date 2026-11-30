@@ -43,6 +43,7 @@ window.addEventListener('message', (e) => {
   Models over 200k triangles skip the sun shadow to keep the frame rate.
 - `embed-demo.html` is a working example page; `embed-demo.html?model=<model url>` opens it with that model on the
   player. Its model controls are hidden unless you add `&controls=1`; setting a model there keeps it in the address bar.
+  The city's messages show as toasts top right for 3 s (and in full in the console).
 - Downloaded models are kept in the browser's Cache Storage (the last 5, by URL), so the next visit loads them from
   disk (`status` comes with `cached: true`). `{ target: 'slop-miami', type: 'clearModelCache' }` empties it.
 - The keyboard reaches the city only while its frame has focus: clicking into the city takes it, and after your own
