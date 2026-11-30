@@ -78,7 +78,7 @@ function applyModel(model) {
   if (controllers) controllers.setPlayerModel(model);
   else pendingModel = model;
 }
-async function setPlayerModel(url, { height, yaw } = {}) {
+async function setPlayerModel(url, { height, yaw, rig } = {}) {
   const id = ++request;
   if (!url) {
     applyModel(null);
@@ -98,6 +98,7 @@ async function setPlayerModel(url, { height, yaw } = {}) {
     const model = await loadPlayerModel(href, {
       height: Number.isFinite(+height) && +height > 0 ? +height : undefined,
       yaw: yaw === undefined || yaw === null || yaw === 'auto' ? 'auto' : +yaw,
+      rig: !(rig === false || rig === 0 || rig === '0' || rig === 'false'),
       onProgress: (loaded, total) => {
         if (id !== request) return;
         // (a compressed download reports its compressed size as the total: cap below 100% until it's parsed)
@@ -114,7 +115,7 @@ async function setPlayerModel(url, { height, yaw } = {}) {
       return { ...state };
     }
     applyModel(model);
-    Object.assign(state, { status: 'loaded', progress: 1, clips: model.clips, yaw: model.yaw, triangles: model.triangles, cached: model.cached });
+    Object.assign(state, { status: 'loaded', progress: 1, clips: model.clips, yaw: model.yaw, triangles: model.triangles, cached: model.cached, rigged: model.rigged });
     console.info(`[player] model loaded from ${href}${model.cached ? ' (from the cache)' : ''} (${model.triangles.toLocaleString()} triangles${model.castShadow ? '' : ', no sun shadow'}, ${model.clips.length} clips, yaw ${model.yaw.toFixed(2)})`);
   } catch (e) {
     if (id !== request) return { ...state };
@@ -141,7 +142,7 @@ function onMessage(e) {
 }
 // ?player=<url> (or ?model=) starts downloading right away too (a later message from the embedding page takes over)
 const queryModel = params.get('player') || params.get('model');
-if (queryModel) setPlayerModel(queryModel, { height: params.get('playerHeight'), yaw: params.get('playerYaw') });
+if (queryModel) setPlayerModel(queryModel, { height: params.get('playerHeight'), yaw: params.get('playerYaw'), rig: params.get('playerRig') ?? undefined });
 // Messages that came in before the modules had loaded (kept by the inline script in index.html), then live ones
 const early = window.__slopEarlyMessages || [];
 window.__slopEarlyMessages = null;

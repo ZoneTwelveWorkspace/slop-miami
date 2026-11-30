@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { autoRig } from './auto-rig.js';
 
 // An external glTF / GLB character for the player on foot, loaded from any URL (a CDN serving it with CORS headers).
 // The model is scaled to a person's height with its feet on the ground and its front along +z (the way glTF models
@@ -92,7 +93,7 @@ async function clearPlayerModelCache() {
  * that is clearly deeper along x than along z, i.e. one facing sideways, by a quarter turn).
  * Resolves to { object, update(dt, speed, airborne), clips: [names], dispose() }.
  */
-async function loadPlayerModel(url, { height = 1.78, yaw = 'auto', onProgress = null } = {}) {
+async function loadPlayerModel(url, { height = 1.78, yaw = 'auto', onProgress = null, rig = true } = {}) {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   loader.setCrossOrigin('anonymous');
@@ -131,6 +132,19 @@ async function loadPlayerModel(url, { height = 1.78, yaw = 'auto', onProgress = 
   });
 
   // Animations: pick a clip per role by its name, else none (a static model still stands and turns)
+  // A static model (no clips, no skeleton) gets a skeleton & procedural walk from its shape (auto-rig.js)
+  let autoRigged = null;
+  let hasSkin = false;
+  model.traverse((o) => { if (o.isSkinnedMesh) hasSkin = true; });
+  if (rig && !gltf.animations.length && !hasSkin) {
+    try {
+      // the way the model faces in the holder's space: +z, turned back by the holder's yaw
+      const forward = new THREE.Vector3(Math.sin(-holder.rotation.y), 0, Math.cos(-holder.rotation.y));
+      autoRigged = autoRig(holder, model, forward);
+    } catch (e) {
+      console.warn(`[player] auto-rig failed: ${e.message}`);
+    }
+  }
   const mixer = gltf.animations.length ? new THREE.AnimationMixer(model) : null;
   const actions = {};
   if (mixer) {
@@ -152,6 +166,10 @@ async function loadPlayerModel(url, { height = 1.78, yaw = 'auto', onProgress = 
 
   function update(dt, speed, airborne) {
     const s = Math.abs(speed);
+    if (autoRigged) {
+      autoRigged.update(dt, speed, airborne);
+      return;
+    }
     if (!mixer) {
       bobPhase += dt * s * 2.2;
       fit.position.y = -box.min.y * scale + (s > 0.3 ? Math.abs(Math.sin(bobPhase)) * 0.05 : 0);
@@ -184,6 +202,7 @@ async function loadPlayerModel(url, { height = 1.78, yaw = 'auto', onProgress = 
     object: holder,
     update,
     clips: gltf.animations.map((c) => c.name),
+    rigged: gltf.animations.length ? 'model' : autoRigged ? 'auto' : 'none',
     roles: Object.fromEntries(Object.entries(actions).map(([r, a]) => [r, a.getClip().name])),
     size: { height: size.y, scale },
     yaw: holder.rotation.y,
