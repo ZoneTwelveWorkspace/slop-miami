@@ -1499,3 +1499,20 @@ body.touch-enabled .pop-item { min-height: 44px; }
   right: var(--edge);
   bottom: var(--edge);
 }
+
+/* The player's external model downloading (js/embed-api.js), under the brand */
+.model-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  width: max-content;
+  min-width: 200px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.model-status[hidden] { display: none; }
+.model-status-track { display: block; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+#hud-player-model-fill { display: block; height: 100%; width: 0; background: var(--taxi); transition: width 0.3s ease; }
+.model-status.error #hud-player-model-fill { background: #ff6b5e; width: 100%; }

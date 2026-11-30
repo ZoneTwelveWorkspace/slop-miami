@@ -82,7 +82,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&amp;family=Overpass:wght@600;700&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20261127-youmind-loader" />
+  <link rel="stylesheet" href="./css/style.css?v=20261130-model-status" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -146,6 +146,10 @@
         </div>
         <div class="brand-subtitle">three.js · WebGPU · TSL · <span id="hud-fps" class="fps-ok">60</span> fps</div>
       </div>
+    </div>
+    <div id="hud-player-model" class="panel model-status" role="status" aria-live="polite" hidden>
+      <span id="hud-player-model-text"></span>
+      <span class="model-status-track" aria-hidden="true"><span id="hud-player-model-fill"></span></span>
     </div>
   </header>
 

@@ -38,6 +38,20 @@ window.addEventListener('message', (e) => {
 - Models with clips named idle / walk / run / jump are animated by the walking speed; static models bob as they walk.
   Models over 200k triangles skip the sun shadow to keep the frame rate.
 - `embed-demo.html` is a working example page.
+- While a model downloads, the game shows "Loading your character… N%" under the logo; the built-in person stands in
+  until it's ready.
+
+### Keep player models small
+
+Generated models are often tens of MB (a 63.6 MB, 1.9M-triangle Tripo model took over 10 minutes from the CDN and
+halved the frame rate). Compress them before serving; the game reads meshopt geometry & WebP textures:
+
+```sh
+npx @gltf-transform/cli optimize in.glb out.glb --compress meshopt --texture-compress webp \
+  --texture-size 1024 --simplify-ratio 0.04 --simplify-error 0.002
+```
+
+That model came out at 0.7 MB (75k triangles, 1K WebP textures), looks the same at play distance and runs at 60 fps.
 
 ## Regenerating the city
 

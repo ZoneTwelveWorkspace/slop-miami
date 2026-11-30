@@ -35,7 +35,32 @@ function post(message, target = window.parent, origin = null) {
     try { target.postMessage(message, o); } catch { /* a closed or cross-origin-mismatched parent */ }
   }
 }
-const notify = () => post(snapshot());
+// In-game: a small panel under the brand while the model downloads, and briefly if it fails
+let hideTimer = 0;
+function renderStatus() {
+  const el = document.getElementById('hud-player-model');
+  if (!el) return;
+  const text = document.getElementById('hud-player-model-text');
+  const fill = document.getElementById('hud-player-model-fill');
+  clearTimeout(hideTimer);
+  el.classList.toggle('error', state.status === 'error');
+  if (state.status === 'loading') {
+    el.hidden = false;
+    const pct = state.progress != null ? Math.round(state.progress * 100) : null;
+    text.textContent = pct != null ? `Loading your character… ${pct}%` : 'Loading your character…';
+    fill.style.width = `${pct ?? 5}%`;
+  } else if (state.status === 'error') {
+    el.hidden = false;
+    text.textContent = 'Character model could not be loaded';
+    hideTimer = setTimeout(() => (el.hidden = true), 6000);
+  } else {
+    el.hidden = true;
+  }
+}
+const notify = () => {
+  renderStatus();
+  post(snapshot());
+};
 
 function validUrl(url) {
   try {
