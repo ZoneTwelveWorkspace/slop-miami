@@ -177,7 +177,10 @@ async function initApp() {
         const p = saved.entities?.[mode];
         if (!p || ![p.x, p.y, p.z, p.heading].every(Number.isFinite)) continue;
         controllerManager.setMode(mode);
-        controllerManager.teleportActiveTo(p.x, p.z, p.heading, p.y);
+        // (the helicopter is on the ground unless the player is flying it: saves from when the mode bar switched
+        // vehicles can have it hovering where they left it, out of reach)
+        const parked = mode === 'helicopter' && saved.activeMode !== mode;
+        controllerManager.teleportActiveTo(p.x, p.z, p.heading, parked ? 0 : p.y);
       }
       controllerManager.setMode(Object.hasOwn(controllerManager.entities, saved.activeMode) ? saved.activeMode : 'person');
     }
@@ -418,7 +421,8 @@ async function initApp() {
       syncModeUI();
       cameraSystem.resetForTeleport();
     } else if (r.action === 'blocked') {
-      interactNotice = { text: r.reason === 'airborne' ? 'Land first to get out' : 'Slow down to get out', until: performance.now() + 1800 };
+      const why = { airborne: 'Land first to get out', water: 'Land on solid ground to get out' };
+      interactNotice = { text: why[r.reason] || 'Slow down to get out', until: performance.now() + 1800 };
     }
     updateInteractPrompt();
   }

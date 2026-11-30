@@ -443,6 +443,8 @@ class ThirdPersonControllerManager {
     const mode = this.activeMode;
     const e = this.entities[mode];
     if (mode === 'helicopter' && e.position.y > HELI_LANDED_Y) return { action: 'blocked', reason: 'airborne', mode, label: e.label };
+    // (left on the water, no one could walk back to it)
+    if (mode === 'helicopter' && isWaterAt(e.position.x, e.position.z)) return { action: 'blocked', reason: 'water', mode, label: e.label };
     if (Math.abs(e.speed || 0) > 6) return { action: 'blocked', reason: 'moving', mode, label: e.label };
     // Park it where it stands
     e.speed = 0;
@@ -547,11 +549,14 @@ class ThirdPersonControllerManager {
   findTeleportPosition(x, z, heading, altitude) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
     const heli = this.activeMode === 'helicopter';
+    // Anything on the ground (a helicopter landing too) arrives on dry land within reach of the streets; only a
+    // helicopter in the air may roam out over the harbour & the boroughs
+    const free = heli && altitude > HELI_LANDED_Y;
     const radius = heli ? 4.5 : this.activeMode === 'person' ? 0.48 : 0.65;
     const sinH = Math.sin(heading), cosH = Math.cos(heading);
     const shape = collisionBody(this.activeMode, radius, heading, 0.1, this.getActiveEntity());
     const reach = Math.max(shape.extX, shape.extZ);
-    const margin = heli ? 6000 : 0;
+    const margin = free ? 6000 : 0;
     const entity = this.getActiveEntity();
     // Conservative body cylinders, including the taxi's corners, bicycle wheels and helicopter tail/rotor.
     const body = { person: [0.48, 1.9], car: [2.4, 1.9], cyclist: [1.0, 1.9], helicopter: [6.2, 3.2] };
@@ -562,9 +567,9 @@ class ThirdPersonControllerManager {
     const cameraBack = Math.cos(0.09) * entity.chaseDistance;
     const cameraUp = entity.chaseHeight + Math.sin(0.09) * entity.chaseDistance * 0.85;
     const clampPoint = (px, pz) => {
-      pz = Math.max(ISLAND_BOUNDS.minZ + (heli ? -6000 : 30), Math.min(ISLAND_BOUNDS.maxZ + margin, pz));
+      pz = Math.max(ISLAND_BOUNDS.minZ + (free ? -6000 : 30), Math.min(ISLAND_BOUNDS.maxZ + margin, pz));
       px = Math.max(ISLAND_BOUNDS.minX - margin, Math.min(ISLAND_BOUNDS.maxX + margin, px));
-      if (!heli && getIslandBoundsAtZ) {
+      if (!free && getIslandBoundsAtZ) {
         const shore = getIslandBoundsAtZ(pz);
         const west = shore.westX + 8, east = shore.eastX - 8;
         if (west > east) return null;
@@ -573,7 +578,7 @@ class ThirdPersonControllerManager {
       return { x: px, z: pz };
     };
     const clear = (p) => {
-      if (!p) return false;
+      if (!p || (!free && isWaterAt(p.x, p.z))) return false;
       const baseY = heli ? altitude : this.getGroundHeight(p.x, p.z, this.activeMode);
       // Keep other player models out of both the arrival and its default chase view. A corridor also prevents a
       // parked car between camera and character from hiding the character even when the camera itself is outside it.
