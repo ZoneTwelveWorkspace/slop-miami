@@ -139,8 +139,9 @@ function onMessage(e) {
     post(snapshot({ requestId: d.requestId, ready: !!controllers }), replyTo, origin);
   }
 }
-// ?player=<url> starts downloading right away too (a later message from the embedding page takes over)
-if (params.get('player')) setPlayerModel(params.get('player'), { height: params.get('playerHeight'), yaw: params.get('playerYaw') });
+// ?player=<url> (or ?model=) starts downloading right away too (a later message from the embedding page takes over)
+const queryModel = params.get('player') || params.get('model');
+if (queryModel) setPlayerModel(queryModel, { height: params.get('playerHeight'), yaw: params.get('playerYaw') });
 // Messages that came in before the modules had loaded (kept by the inline script in index.html), then live ones
 const early = window.__slopEarlyMessages || [];
 window.__slopEarlyMessages = null;

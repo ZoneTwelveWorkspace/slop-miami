@@ -33,11 +33,12 @@ window.addEventListener('message', (e) => {
 ```
 
 - `status` is `default`, `loading` (with `progress` 0–1), `loaded` or `error` (with `error`).
-- Or give it in the URL: `index.html?player=<model url>&playerHeight=1.78&playerYaw=0`.
+- Or give it in the URL: `index.html?player=<model url>` (or `?model=`), with optional `&playerHeight=1.78&playerYaw=0`.
 - `?embedOrigin=https://your.site` limits which parent pages may set the model.
 - Models with clips named idle / walk / run / jump are animated by the walking speed; static models bob as they walk.
   Models over 200k triangles skip the sun shadow to keep the frame rate.
-- `embed-demo.html` is a working example page.
+- `embed-demo.html` is a working example page; `embed-demo.html?model=<model url>` opens it with that model on the
+  player, and setting a model there keeps it in the address bar.
 - Downloaded models are kept in the browser's Cache Storage (the last 5, by URL), so the next visit loads them from
   disk (`status` comes with `cached: true`). `{ target: 'slop-miami', type: 'clearModelCache' }` empties it.
 - The keyboard reaches the city only while its frame has focus: clicking into the city takes it, and after your own

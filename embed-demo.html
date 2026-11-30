@@ -26,7 +26,7 @@
     <button id="clear" type="button">Clear cache</button>
     <span id="status">Loading the city…</span>
   </form>
-  <iframe id="city" src="./index.html" allow="fullscreen; gamepad" title="Slop Miami"></iframe>
+  <iframe id="city" allow="fullscreen; gamepad" title="Slop Miami"></iframe>
   <pre id="log"></pre>
   <script>
     // How a page drives the city in an iframe (js/embed-api.js): send { target: 'slop-miami', type, ... }; the city
@@ -36,6 +36,18 @@
     const status = document.getElementById('status');
     const log = document.getElementById('log');
     const send = (message) => city.contentWindow.postMessage({ target: 'slop-miami', ...message }, '*');
+
+    // embed-demo.html?model=<model url>: the city opens with that model on the player (passed on as index.html?player=,
+    // so it downloads alongside the city). Setting a model below keeps it in the address bar for the next visit.
+    const initial = new URLSearchParams(location.search).get('model');
+    if (initial) url.value = initial;
+    city.src = initial ? `./index.html?player=${encodeURIComponent(initial)}` : './index.html';
+    const remember = (model) => {
+      const q = new URLSearchParams(location.search);
+      if (model) q.set('model', model);
+      else q.delete('model');
+      history.replaceState(null, '', `${location.pathname}${q.size ? '?' + q : ''}`);
+    };
     const show = (s) => {
       const pct = s.status === 'loading' && s.progress != null ? ` ${Math.round(s.progress * 100)}%` : '';
       status.textContent = `Model: ${s.status}${pct}${s.cached ? ' (from cache)' : ''}${s.error ? ` (${s.error})` : ''}`;
@@ -45,10 +57,11 @@
       e.preventDefault();
       // Can be sent right away: the city keeps it until it has loaded
       send({ type: 'setPlayerModel', url: url.value.trim(), requestId: Date.now() });
+      remember(url.value.trim());
       city.focus(); // hand the keyboard back to the game
     });
     document.getElementById('read').addEventListener('click', () => send({ type: 'getPlayerModel', requestId: Date.now() }));
-    document.getElementById('reset').addEventListener('click', () => { send({ type: 'setPlayerModel', url: null }); city.focus(); });
+    document.getElementById('reset').addEventListener('click', () => { send({ type: 'setPlayerModel', url: null }); remember(null); city.focus(); });
     document.getElementById('clear').addEventListener('click', () => send({ type: 'clearModelCache', requestId: Date.now() }));
 
     window.addEventListener('message', (e) => {
