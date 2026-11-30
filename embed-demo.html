@@ -7,18 +7,19 @@
   <link rel="icon" href="data:," />
   <style>
     :root { color-scheme: dark; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    body { margin: 0; background: #0c0d10; color: #e8e8ea; display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+    body { margin: 0; background: #0c0d10; color: #e8e8ea; display: flex; flex-direction: column; height: 100vh; }
+    form[hidden] { display: none; }
     form { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; align-items: center; }
     input { flex: 1 1 420px; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid #333; background: #16181d; color: inherit; }
     button { padding: 8px 12px; border-radius: 8px; border: 1px solid #333; background: #23262d; color: inherit; cursor: pointer; }
     button[type="submit"] { background: #ffbe14; color: #1a1a1a; border-color: #ffbe14; font-weight: 600; }
-    iframe { width: 100%; height: 100%; border: 0; }
+    iframe { width: 100%; flex: 1; min-height: 0; border: 0; }
     #status { padding: 0 16px; font-size: 13px; color: #9aa0aa; }
     pre { margin: 0; padding: 8px 16px; max-height: 22vh; overflow: auto; font-size: 11px; color: #9aa0aa; border-top: 1px solid #222; }
   </style>
 </head>
 <body>
-  <form id="controls">
+  <form id="controls" hidden>
     <input id="model-url" type="url" placeholder="Player model URL (GLB / glTF)" value="https://cdn.youmindassets.com/gen-spatial-model/030f80f2178d0f111609be5b9ac5e9e44d7b388d1df745985cdd6ade16608aa1" />
     <button type="submit">Set model</button>
     <button id="read" type="button">Read</button>
@@ -40,6 +41,8 @@
     // embed-demo.html?model=<model url>: the city opens with that model on the player (passed on as index.html?player=,
     // so it downloads alongside the city). Setting a model below keeps it in the address bar for the next visit.
     const initial = new URLSearchParams(location.search).get('model');
+    // The model controls stay hidden (?model= loads the model by itself); &controls=1 shows them
+    if (new URLSearchParams(location.search).get('controls') === '1') document.getElementById('controls').hidden = false;
     if (initial) url.value = initial;
     city.src = initial ? `./index.html?player=${encodeURIComponent(initial)}` : './index.html';
     const remember = (model) => {
