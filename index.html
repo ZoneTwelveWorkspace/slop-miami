@@ -112,6 +112,7 @@
       <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m20 20-4.6-4.6"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2.9 2.8 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.1l-5.7 3.1 1.2-6.3-4.6-4.4 6.3-.8z"/></symbol>
     </defs>
   </svg>
 
@@ -184,6 +185,13 @@
       <button id="btn-toggle-hud" class="tool-btn icon-only" type="button" title="Clean view: hide the HUD [H]" aria-label="Hide HUD" aria-pressed="false">
         <svg class="icon icon-hide" aria-hidden="true"><use href="#i-eye"/></svg><svg class="icon icon-show" aria-hidden="true"><use href="#i-eye-off"/></svg>
       </button>
+    </div>
+    <!-- Wanted level (js/police.js): stars while the police are after you, flashing while they search -->
+    <div id="hud-wanted" class="wanted" role="status" aria-label="Not wanted">
+      <div class="wanted-stars" aria-hidden="true">
+        <svg class="wanted-star"><use href="#i-star"/></svg><svg class="wanted-star"><use href="#i-star"/></svg><svg class="wanted-star"><use href="#i-star"/></svg><svg class="wanted-star"><use href="#i-star"/></svg><svg class="wanted-star"><use href="#i-star"/></svg>
+      </div>
+      <div id="hud-wanted-note" class="wanted-note" aria-live="polite" hidden></div>
     </div>
   </div>
 

@@ -433,12 +433,13 @@ function drawWaypoint(ctx, x, y, r) {
 const overlaps = (boxes, b) => boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
 
 class NYCMapSystem {
-  constructor({ controllerManager, cameraSystem, allBlocks = [], onTeleport, onToggle }) {
+  constructor({ controllerManager, cameraSystem, allBlocks = [], onTeleport, onToggle, blips = null }) {
     this.controllerManager = controllerManager;
     this.cameraSystem = cameraSystem;
     this.allBlocks = allBlocks;
     this.onTeleport = onTeleport;
     this.onToggle = onToggle;
+    this.blips = blips; // () => [{ x, z, color }]: moving dots on the radar (police cars on the chase)
 
     this.miniCanvas = document.getElementById('minimap-canvas');
     this.miniCtx = this.miniCanvas ? this.miniCanvas.getContext('2d') : null;
@@ -1072,6 +1073,26 @@ class NYCMapSystem {
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(lx, ly, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Moving blips (at the radar's edge when further)
+    if (this.blips) {
+      for (const b of this.blips()) {
+        let bx = toX(b.x), by = toY(b.z);
+        const out = Math.max(Math.abs(bx) / (w * 0.46), Math.abs(by) / (h * 0.46));
+        if (out > 1) {
+          bx /= out;
+          by /= out;
+        }
+        ctx.fillStyle = MAP.halo;
+        ctx.beginPath();
+        ctx.arc(bx, by, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = b.color;
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.4, 0, Math.PI * 2);
         ctx.fill();
       }
     }

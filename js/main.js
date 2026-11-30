@@ -23,6 +23,7 @@ import { NYCMapSystem } from './nyc-map.js';
 import { attachEmbedApi, announceReady } from './embed-api.js';
 import { VehicleGuide } from './vehicle-guide.js';
 import { Carjacker } from './carjack.js';
+import { Police } from './police.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 
@@ -210,6 +211,17 @@ async function initApp() {
   const vehicleGuide = new VehicleGuide(scene, controllerManager);
   // [E] at a car in traffic pulls its driver out and drives off in it (js/carjack.js)
   const carjacker = new Carjacker(controllerManager, trafficSystem);
+  // Stars for carjacking & hitting police cars, and the police cars that come after you (js/police.js): arrested, you're
+  // taken out of your vehicle
+  const police = new Police(controllerManager, trafficSystem, {
+    onArrest: () => {
+      if (controllerManager.activeMode === 'person') return;
+      controllerManager.getActiveEntity().speed = 0;
+      if (controllerManager.interact().action !== 'exit') return;
+      syncModeUI();
+      cameraSystem.resetForTeleport();
+    }
+  });
 
   function savePlayerState() {
     try {
@@ -416,6 +428,7 @@ async function initApp() {
   function interactVehicle() {
     const jack = controllerManager.activeMode === 'person' ? reachable()?.jack : null;
     const r = jack ? carjacker.take(jack) : controllerManager.interact();
+    if (r.jacked) police.crime('carjack');
     if (r.action === 'enter' || r.action === 'exit') {
       interactNotice = null;
       syncModeUI();
@@ -679,7 +692,8 @@ async function initApp() {
         mapHint.textContent = 'Tap to teleport · Drag to pan · Use + / − to zoom';
       }
     },
-    onTeleport: teleportTo
+    onTeleport: teleportTo,
+    blips: () => police.blips()
   });
 
   teleportButtons.forEach((btn) => {
@@ -867,6 +881,7 @@ async function initApp() {
     updateInteractPrompt();
     cameraSystem.update(dt, elapsed);
     streetDetails.signalClock.value = elapsed;
+    police.update(dt);
     trafficSystem.update(
       dt,
       elapsed,

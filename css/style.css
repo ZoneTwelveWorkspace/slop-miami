@@ -265,6 +265,10 @@ body::after {
 .hud-top-right {
   top: var(--edge);
   right: var(--edge);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
 }
 
 .hud-bottom-left {
@@ -1424,6 +1428,82 @@ body.touch-enabled .pop-item { min-height: 44px; }
   body.touch-enabled .hud-bottom-left { display: none; }
   body.touch-enabled .hud-bottom-right { top: calc(max(var(--edge), env(safe-area-inset-top)) + 58px); }
   #touch-controls { bottom: max(var(--edge), env(safe-area-inset-bottom)); }
+}
+
+/* ------------------------------------------------------------------------------------------------------------------
+   Wanted level (js/police.js): five stars under the toolbar while the police are after you, lit one per star; they
+   flash while the police search for you. What just happened (a crime, getting away, an arrest) shows under them.
+   ------------------------------------------------------------------------------------------------------------------ */
+.wanted {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.wanted-stars {
+  display: none;
+  gap: 3px;
+  padding: 2px 4px;
+}
+
+.wanted.wanted-on .wanted-stars {
+  display: flex;
+}
+
+.wanted-star {
+  width: 30px;
+  height: 30px;
+  fill: rgba(0, 0, 0, 0.28);
+  stroke: rgba(255, 255, 255, 0.5);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
+}
+
+.wanted-star.on {
+  fill: var(--text);
+  stroke: #16171a;
+  stroke-width: 1.6;
+  animation: wanted-pop 0.42s var(--ease-out);
+}
+
+.wanted.searching .wanted-star.on {
+  animation: wanted-flash 0.9s steps(2, jump-none) infinite;
+}
+
+@keyframes wanted-pop {
+  from { transform: scale(1.6); }
+  to { transform: scale(1); }
+}
+
+@keyframes wanted-flash {
+  from { opacity: 1; }
+  to { opacity: 0.25; }
+}
+
+.wanted-note {
+  padding: 6px 12px;
+  border-radius: var(--r-ctl);
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  color: var(--text);
+  font: 700 13px/1.2 var(--font-sans);
+  letter-spacing: 0.02em;
+  box-shadow: var(--shadow);
+}
+
+.wanted-note.crime {
+  color: #ffd9d4;
+  border-color: rgba(255, 122, 107, 0.45);
+}
+
+@media (max-width: 620px) {
+  .wanted-star {
+    width: 22px;
+    height: 22px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

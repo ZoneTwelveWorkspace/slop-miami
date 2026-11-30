@@ -184,6 +184,13 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     collisionListener = typeof listener === 'function' ? listener : null;
   }
 
+  // The player hitting police cars (police.js): (v, the speed they closed at, whether the player drove into v harder
+  // than v into them)
+  let policeHitListener = null;
+  function setPoliceHitListener(listener) {
+    policeHitListener = typeof listener === 'function' ? listener : null;
+  }
+
   // Synchronous notification: listeners must copy any fields they retain. Normal points from b toward a.
   function reportCollision(a, b, x, y, z, nx, nz, speed, kind = 'vehicle') {
     if (!collisionListener || speed <= 0.5) return;
@@ -247,8 +254,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       x: 0, z: 0, prevX: 0, prevZ: 0, tx: 0, tz: 1, nose: 0, yaw: 0, yawRate: 0, steer: 0, delta: 0,
       pitch: 0, roll: 0, pitchVel: 0, rollVel: 0, vx: 0, vz: 0, yawOffset: 0, yawVel: 0, impactTime: 0,
       pAhead: Infinity, pRight: 0, pSpeed: 0, wheelSpin: Math.random() * Math.PI * 2,
-      // Off the road graph (edge null): parked where the player left it, or held as the player's own car (see takeCar)
-      parked: false, held: false
+      // Off the road graph (edge null): parked where the player left it, held as the player's own car (see takeCar),
+      // or chasing the player, driven by police.js (see pursue; ghost: out of sight, through traffic). Pulling over for
+      // one until sirenUntil, `pulledOver` m right of its lane (see pullOver)
+      parked: false, held: false, chasing: false, ghost: false, sirenUntil: 0, pulledOver: 0
     };
   }
 
@@ -332,8 +341,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       { col: new THREE.Color(0x9b1c1f), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }  // Flame Red
     ]
   };
-  // Of every 20 cars: 4 yellow cabs, 5 sedans, 6 SUVs, 2 delivery vans, 2 minivans & a pickup. NYPD cruisers are sedans
-  // or Interceptor SUVs, green Boro cabs sedans or SUVs.
+  // Of every 20 cars: 4 yellow cabs, 5 sedans, 6 SUVs, 2 delivery vans, 2 minivans & a pickup. One car in 25 is a police
+  // cruiser (8: sedans, and every other one an Interceptor SUV), green Boro cabs are sedans or SUVs.
   const FLEET_MIX = ['taxi', 'sedan', 'van', 'sedan', 'suv', 'taxi', 'suv', 'minivan', 'suv', 'pickup',
     'taxi', 'sedan', 'suv', 'van', 'suv', 'taxi', 'minivan', 'sedan', 'suv', 'sedan'];
 
@@ -342,10 +351,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   const policeCounts = { sedan: 0, suv: 0 };
 
   for (let i = 0; i < NUM_CARS; i++) {
-    const isPolice = (i % 50) === 6 || (i % 100) === 56;
+    const isPolice = (i % 25) === 6;
     const isBoroTaxi = !isPolice && (i % 25) === 3;
     let bodyType = FLEET_MIX[i % FLEET_MIX.length];
-    if (isPolice) bodyType = (i % 100) === 56 ? 'suv' : 'sedan';
+    if (isPolice) bodyType = (i % 50) === 31 ? 'suv' : 'sedan';
     else if (isBoroTaxi) bodyType = i % 2 === 0 ? 'suv' : 'sedan';
 
     let col;
@@ -551,7 +560,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       m.knocks = true;
     }
     for (const v of vehicles) {
-      if ((!v.edge && !v.parked) || Math.abs(v.x - focusX) > MOVER_RADIUS || Math.abs(v.z - focusZ) > MOVER_RADIUS) continue;
+      if ((!v.edge && !v.parked && !v.chasing) || v.ghost || Math.abs(v.x - focusX) > MOVER_RADIUS || Math.abs(v.z - focusZ) > MOVER_RADIUS) continue;
       const m = take();
       const heading = v.yaw + v.yawOffset;
       m.x = v.x; m.z = v.z; m.y = 0;
@@ -1506,6 +1515,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       changeLanes(v);
     }
     accelerate(v);
+    // pulling over for a police car (see pullOver): slowing right down
+    if (clock < v.sirenUntil) v.acc = Math.min(v.acc, Math.max(-v.driver.b, 1.2 * (1.5 - v.speed)));
     // Give the driver a moment to recover after an impact before accelerating again.
     v.impactTime = Math.max(0, v.impactTime - dt);
     if (v.impactTime > 0) v.acc = Math.min(0, v.acc);
@@ -1637,6 +1648,15 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     return blocked;
   }
 
+  // Move v by (dx, dz): a car on the road graph as shove does, a chasing police car freely (police.js keeps it out of
+  // buildings)
+  function nudge(v, dx, dz) {
+    if (!v.chasing) return shove(v, dx, dz);
+    v.x += dx;
+    v.z += dz;
+    return false;
+  }
+
   // Would v's side (the one towards `dl`) still be on the road, front and back, `dl` metres right of its path?
   const sidePoint = { x: 0, z: 0, dx: 0, dz: 0 };
   function sideOnRoad(v, dl) {
@@ -1741,7 +1761,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   // The player (its car, bike or self) against traffic vehicle v: kept apart (the player taking the share v can't, held
   // by its path and the curb), momentum exchanged. A parked car doesn't budge.
   function collideWithPlayer(v) {
-    const parked = !v.edge;
+    const parked = v.parked;
     const pe = player.entity;
     const reach = v.half + player.halfL + player.halfW;
     const prevX = pe.prevX ?? pe.position.x, prevZ = pe.prevZ ?? pe.position.z;
@@ -1761,12 +1781,13 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     a.angularVel = pe.type === 'car' ? pe.angularVel || 0 : 0;
     readTrafficBody(v, b);
     if (parked) b.mass = 1e6;
+    const avx = a.vx, avz = a.vz, bvx = b.vx, bvz = b.vz; // (as they came together)
     const speed = touch(a, b);
     if (speed < 0) return;
     const pShare = b.mass / (a.mass + b.mass);
     pe.position.x = hit.ax + hit.nx * hit.depth * pShare;
     pe.position.z = hit.az + hit.nz * hit.depth * pShare;
-    if (!parked) shove(v, hit.bx - v.x - hit.nx * hit.depth * (1 - pShare), hit.bz - v.z - hit.nz * hit.depth * (1 - pShare));
+    if (!parked) nudge(v, hit.bx - v.x - hit.nx * hit.depth * (1 - pShare), hit.bz - v.z - hit.nz * hit.depth * (1 - pShare));
     // what v's path or the curb kept it from taking
     const remainder = Math.max(0, hit.depth * (1 - pShare) + (v.x - hit.bx) * hit.nx + (v.z - hit.bz) * hit.nz);
     pe.position.x += hit.nx * remainder;
@@ -1787,15 +1808,20 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     }
     if (!parked) impact(v, -hit.nx, -hit.nz, hit.impulse / b.mass);
     if (pe.type !== 'person') crunch(pe, v, 0.58, speed);
+    // (the normal points from v to the player: who came at whom harder)
+    if (v.isPolice && pe.type !== 'person' && policeHitListener) {
+      policeHitListener(v, speed, -(avx * hit.nx + avz * hit.nz) > bvx * hit.nx + bvz * hit.nz);
+    }
   }
 
-  // Traffic against traffic. Only vehicles knocked about need pair contacts: they are queued, and so is each vehicle
-  // they hit in turn, every pair met once a frame (before any instance matrices are written)
+  // Traffic against traffic. Only vehicles knocked about need pair contacts: they are queued (and chasing police cars,
+  // always), and so is each vehicle they hit in turn, every pair met once a frame (before any instance matrices are
+  // written). Police cars on the chase run into the player's parked cars too, which don't budge.
   function collideTraffic() {
     collisionStep++;
     impacted.length = 0;
     for (const v of vehicles) {
-      if (v.edge && (v.impactTime > 0 || Math.abs(v.yawVel) > 0.05 || v.vx * v.vx + v.vz * v.vz > 0.04)) {
+      if (v.chasing || (v.edge && (v.impactTime > 0 || Math.abs(v.yawVel) > 0.05 || v.vx * v.vx + v.vz * v.vz > 0.04))) {
         v.contactStep = collisionStep;
         impacted.push(v);
       }
@@ -1803,25 +1829,28 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     for (let i = 0; i < impacted.length; i++) {
       const v = impacted[i];
       for (const o of vehicles) {
-        if (o === v || !o.edge || o.contactDone === collisionStep) continue;
+        if (o === v || !(o.edge || o.chasing || (o.parked && v.chasing)) || o.contactDone === collisionStep) continue;
+        if (v.ghost || o.ghost) continue;
         const reach = v.half + o.half + 0.5;
         const dx = v.x - o.x, dz = v.z - o.z;
         if (Math.abs(dx) > reach + Math.abs(dx - v.prevX + o.prevX)
           || Math.abs(dz) > reach + Math.abs(dz - v.prevZ + o.prevZ)) continue;
         readTrafficBody(v, contactA);
         readTrafficBody(o, contactB);
+        if (o.parked) contactB.mass = 1e6;
         const speed = touch(contactA, contactB);
         if (speed < 0) continue;
         const hit = vehicleHit;
         const share = contactB.mass / (contactA.mass + contactB.mass);
-        shove(v, hit.ax - v.x + hit.nx * hit.depth * share, hit.az - v.z + hit.nz * hit.depth * share);
-        shove(o, hit.bx - o.x - hit.nx * hit.depth * (1 - share), hit.bz - o.z - hit.nz * hit.depth * (1 - share));
+        nudge(v, hit.ax - v.x + hit.nx * hit.depth * share, hit.az - v.z + hit.nz * hit.depth * share);
+        if (!o.parked) nudge(o, hit.bx - o.x - hit.nx * hit.depth * (1 - share), hit.bz - o.z - hit.nz * hit.depth * (1 - share));
         if (speed <= 0) continue;
         writeTrafficVelocity(v, contactA);
-        writeTrafficVelocity(o, contactB);
         impact(v, hit.nx, hit.nz, hit.impulse / contactA.mass);
-        impact(o, -hit.nx, -hit.nz, hit.impulse / contactB.mass);
         crunch(v, o, 0.56, speed);
+        if (o.parked) continue;
+        writeTrafficVelocity(o, contactB);
+        impact(o, -hit.nx, -hit.nz, hit.impulse / contactB.mass);
         if (o.contactStep !== collisionStep) {
           o.contactStep = collisionStep;
           impacted.push(o);
@@ -1886,6 +1915,30 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       return true;
     }
     return false;
+  }
+
+  // A police car on the chase coming up behind v, its way: v pulls over a little to the right (as far as the road goes)
+  // and slows right down until it has gone by. Swerving out of the player's way comes first.
+  const chasers = [];
+  function pullOver(v) {
+    if (v.isPolice) return;
+    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+    for (const c of chasers) {
+      const dx = c.x - v.x, dz = c.z - v.z;
+      const along = dx * fx + dz * fz;
+      if (along > -35 && along < 2 && Math.abs(dx * fz - dz * fx) < 5 && c.speed > 3
+        && Math.sin(c.yaw) * fx + Math.cos(c.yaw) * fz > 0.3) {
+        v.sirenUntil = clock + 1.2;
+        break;
+      }
+    }
+    if (v.panic) return;
+    if (clock < v.sirenUntil) {
+      if (!v.pulledOver) v.pulledOver = sideOnRoad(v, 1) ? 1 : sideOnRoad(v, 0.5) ? 0.5 : 0.01;
+      v.evade = v.pulledOver;
+    } else if (v.pulledOver) {
+      v.evade = v.pulledOver = 0;
+    }
   }
 
   // =========================================================================
@@ -2012,6 +2065,37 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     return { kind, mesh: b.mesh, lightbar: v.isPolice ? b.lightbar : null, carState: b.carState,
       halfL: v.halfL, halfW: v.halfWidth, half: v.half };
   }
+
+  // =========================================================================
+  // 6c. POLICE CARS ON THE CHASE (police.js)
+  // =========================================================================
+  // Police car v leaves its lane to chase the player (at x, z facing yaw at `speed`, if given: sent from out of view),
+  // driven by police.js, which moves it before update() each frame, until it is released back to traffic: placed again
+  // around the focus once due (so police.js only lets it go out of sight)
+  function pursue(v, x, z, yaw, speed = 0) {
+    v.edge = v.conn = v.trail = v.commit = v.move = null;
+    v.parked = v.held = false;
+    v.chasing = true;
+    v.yaw += v.yawOffset;
+    v.yawOffset = 0;
+    if (Number.isFinite(x)) {
+      v.x = v.prevX = x;
+      v.z = v.prevZ = z;
+      v.yaw = yaw;
+      v.speed = speed;
+      v.vx = v.vz = v.yawVel = v.yawRate = v.steer = v.delta = 0;
+      v.pitch = v.pitchVel = v.roll = v.rollVel = 0;
+    }
+    v.tx = Math.sin(v.yaw);
+    v.tz = Math.cos(v.yaw);
+    v.blink = v.dl = v.dlv = v.nose = 0;
+    v.shaken = 0;
+  }
+  function release(v) {
+    v.chasing = v.ghost = false;
+  }
+  // Would the camera see a ball of radius r at (x, z) within `distance` m (as of the last update)?
+  const inView = (x, z, r, distance = Infinity) => nearView(x, z, r, distance);
 
   // =========================================================================
   // 7. RENDERING
@@ -2319,7 +2403,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     for (let scanned = 0; scanned < vehicles.length && budget > 0; scanned++) {
       const v = vehicles[vehicleCursor];
       vehicleCursor = (vehicleCursor + 1) % vehicles.length;
-      if (v.held) continue;
+      if (v.held || v.chasing) continue;
       // (a car the player left parked stays until they are as far away as traffic is retired, then drives again)
       const d = v.edge || v.parked ? Math.hypot(v.x - focusX, v.z - focusZ) : Infinity;
       if (d <= (jump ? NEAR_RADIUS : VEHICLE_RADIUS)) continue;
@@ -2328,6 +2412,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       spawnVehicle(v, jump ? 0 : 100, NEAR_RADIUS, !jump);
     }
     buildOccupancy();
+    chasers.length = 0;
+    for (const v of cars) if (v.chasing) chasers.push(v);
     for (const m of bodyMeshes) m.count = 0;
     dirtyWheelStyles = false;
     litVehicleCount = 0;
@@ -2344,17 +2430,18 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       v.prevZ = v.z;
       relateToPlayer(v);
       react(v, dt);
+      if (chasers.length || v.pulledOver) pullOver(v);
       drive(v, dt);
       locate(v);
       knock(v, dt);
       pose(v, dt);
     }
     if (player.active) {
-      for (const v of vehicles) if (v.edge || v.parked) collideWithPlayer(v);
+      for (const v of vehicles) if (v.edge || v.parked || v.chasing) collideWithPlayer(v);
     }
     collideTraffic();
     for (const v of vehicles) {
-      if (!v.edge && !v.parked) continue;
+      if (!v.edge && !v.parked && !v.chasing) continue;
       if (v.bus) renderBus(v);
       else renderCar(v);
     }
@@ -2430,7 +2517,11 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     takeCar,
     parkCar,
     spareCar,
-    carBody
+    carBody,
+    pursue,
+    release,
+    inView,
+    setPoliceHitListener
   };
 }
 
