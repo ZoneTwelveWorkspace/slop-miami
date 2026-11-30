@@ -11,8 +11,8 @@ It's plain ES modules, no build step: serve the folder and open it in a browser 
 Safari).
 
 ```sh
-python3 -m http.server 8000
-# open http://localhost:8000/
+python3 tools/serve.py        # http://127.0.0.1:8765/ (any static server works; this one disables caching so
+                              # a reload always picks up edited code)
 ```
 
 ## Embedding & a custom player model
@@ -46,9 +46,11 @@ window.addEventListener('message', (e) => {
   The city's messages show as toasts top right for 3 s (and in full in the console).
 - Downloaded models are kept in the browser's Cache Storage (the last 5, by URL), so the next visit loads them from
   disk (`status` comes with `cached: true`). `{ target: 'slop-miami', type: 'clearModelCache' }` empties it.
-- The keyboard reaches the city only while its frame has focus: clicking into the city takes it, and after your own
-  page's controls call `iframe.focus()` to hand it back. While it's elsewhere the city shows "Click the city to use the
-  keyboard".
+- The keyboard reaches the city only while its frame has focus. Call `iframe.focus()` once it's loaded (and after
+  your own controls), and pass on keys your page receives so it plays without a click:
+  `{ target: 'slop-miami', type: 'key', code: e.code, key: e.key, down: true | false, repeat: e.repeat }` for each
+  keydown / keyup (see `embed-demo.html`). Clicking into the city also takes the keyboard; while neither happens the
+  city shows "Click the city to use the keyboard".
 - While a model downloads, the game shows "Loading your character… N%" under the logo; the built-in person stands in
   until it's ready.
 

@@ -6,6 +6,8 @@ import { loadPlayerModel, clearPlayerModelCache } from './player-model.js';
 //
 //   parent -> city  { target: 'slop-miami', type: 'setPlayerModel', url, height?, yaw?, requestId? }   url '' or null:
 //                   back to the built-in person
+//                   { target: 'slop-miami', type: 'key', code, key?, down, repeat? }   a key pressed while the parent
+//                   page has the keyboard, played into the city (so it plays without a click into the frame)
 //                   { target: 'slop-miami', type: 'getPlayerModel', requestId? }
 //   city -> parent  { source: 'slop-miami', type: 'ready', playerModel }                once the city is playable
 //                   { source: 'slop-miami', type: 'playerModel', requestId?, url, status, progress, error, ... }
@@ -24,6 +26,7 @@ let controllers = null;
 let pendingModel = null; // a model (or null: the built-in person) downloaded before the city was ready, applied by attach
 let request = 0;
 let lastProgressPost = 0;
+let keysForwarded = false; // the embedding page passes its key presses on ('key' messages)
 
 function snapshot(extra = {}) {
   return { source: 'slop-miami', type: 'playerModel', ...state, ...extra };
@@ -134,6 +137,16 @@ function onMessage(e) {
   const origin = e.origin && e.origin !== 'null' ? e.origin : '*';
   if (d.type === 'setPlayerModel') {
     setPlayerModel(d.url, d).then((s) => post({ ...snapshot(), ...s, requestId: d.requestId }, replyTo, origin));
+  } else if (d.type === 'key') {
+    // A key pressed while the embedding page has the keyboard, played into the city as if it were pressed here
+    if (typeof d.code !== 'string') return;
+    keysForwarded = true;
+    const hint = document.querySelector('.focus-hint');
+    if (hint) hint.hidden = true;
+    window.dispatchEvent(new KeyboardEvent(d.down === false ? 'keyup' : 'keydown', {
+      code: d.code, key: typeof d.key === 'string' ? d.key : '', repeat: !!d.repeat,
+      shiftKey: !!d.shiftKey, altKey: !!d.altKey, ctrlKey: !!d.ctrlKey, metaKey: !!d.metaKey
+    }));
   } else if (d.type === 'clearModelCache') {
     clearPlayerModelCache().then((removed) => post({ source: 'slop-miami', type: 'modelCacheCleared', removed, requestId: d.requestId }, replyTo, origin));
   } else if (d.type === 'getPlayerModel') {
@@ -169,7 +182,7 @@ if (embedded) {
   hint.className = 'panel focus-hint';
   hint.textContent = 'Click the city to use the keyboard';
   hint.hidden = true;
-  const update = () => { hint.hidden = document.hasFocus(); };
+  const update = () => { hint.hidden = keysForwarded || document.hasFocus(); };
   window.addEventListener('focus', update);
   window.addEventListener('blur', update);
   document.body.appendChild(hint); // (module scripts run once the body is parsed)

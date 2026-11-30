@@ -127,9 +127,24 @@
       t.timer = setTimeout(() => dismiss(m.key), 3000);
     }
 
+    // The keyboard: give it to the city once it has loaded, and pass on any key pressed while this page has it (so the
+    // city plays without first clicking into it). Typing into this page's own fields stays here.
+    city.addEventListener('load', () => city.focus());
+    const GAME_KEYS = /^(Key[A-Z]|Digit\d|Arrow\w+|Space|ShiftLeft|ShiftRight|Escape)$/;
+    for (const type of ['keydown', 'keyup']) {
+      window.addEventListener(type, (e) => {
+        const t = e.target;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+        if (!GAME_KEYS.test(e.code) || e.metaKey || e.ctrlKey) return;
+        e.preventDefault(); // (no page scrolling on Space / arrows)
+        send({ type: 'key', code: e.code, key: e.key, down: type === 'keydown', repeat: e.repeat, shiftKey: e.shiftKey, altKey: e.altKey });
+      });
+    }
+
     window.addEventListener('message', (e) => {
       const d = e.data;
       if (!d || d.source !== 'slop-miami') return;
+      if (d.type === 'ready' && !document.querySelector('#controls input:focus')) city.focus();
       console.log('[slop-miami]', d);
       toast(d);
       if (d.type === 'ready') show(d.playerModel);
