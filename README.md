@@ -90,6 +90,9 @@ What changed from the New York original (see [PORTING.md](PORTING.md) for the ma
 - `js/palms.js`: palm trees in the parks and along the streets.
 - Get in & out of the taxi, bike & helicopter with E. The mode bar's Drive / Cycle / Fly buttons float an arrow over
   the player pointing at that vehicle, its distance over the button (`js/vehicle-guide.js`).
+- Carjacking: on foot, E at a car stopped in traffic (or crawling, under 4 m/s) pulls its driver out onto the road and
+  you drive off in it, police cruisers included (`js/carjack.js`). Your car is always the last one you drove: the one
+  before stays parked where you left it, and you can get back in, until you're far enough away for traffic to take it.
 - Biscayne Bay's turquoise water, Miami Beach across the bay, Miami teleports and scenic cameras.
 
 ## License and data

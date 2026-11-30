@@ -22,6 +22,7 @@ import { LightingSystem } from './lighting.js';
 import { NYCMapSystem } from './nyc-map.js';
 import { attachEmbedApi, announceReady } from './embed-api.js';
 import { VehicleGuide } from './vehicle-guide.js';
+import { Carjacker } from './carjack.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 
@@ -204,6 +205,8 @@ async function initApp() {
   attachEmbedApi(controllerManager);
   // The arrow over the player's head that points at a vehicle picked in the mode bar (js/vehicle-guide.js)
   const vehicleGuide = new VehicleGuide(scene, controllerManager);
+  // [E] at a car in traffic pulls its driver out and drives off in it (js/carjack.js)
+  const carjacker = new Carjacker(controllerManager, trafficSystem);
 
   function savePlayerState() {
     try {
@@ -400,8 +403,16 @@ async function initApp() {
   const elInteract = document.getElementById('hud-interact');
   const elInteractLabel = document.getElementById('hud-interact-label');
   let interactNotice = null; // { text, until } shown in place of the prompt after a refused exit
+  // On foot, the nearer of the player's own vehicles and a car to take from the street: { jack } or { own }, or null
+  function reachable() {
+    const own = controllerManager.nearestVehicle();
+    const jack = carjacker.nearest();
+    if (jack && (!own || jack.dist < own.dist)) return { jack };
+    return own ? { own } : null;
+  }
   function interactVehicle() {
-    const r = controllerManager.interact();
+    const jack = controllerManager.activeMode === 'person' ? reachable()?.jack : null;
+    const r = jack ? carjacker.take(jack) : controllerManager.interact();
     if (r.action === 'enter' || r.action === 'exit') {
       interactNotice = null;
       syncModeUI();
@@ -422,8 +433,9 @@ async function initApp() {
       text = interactNotice.text;
       blocked = true;
     } else if (controllerManager.activeMode === 'person') {
-      const v = controllerManager.nearestVehicle();
-      if (v) text = `${VERB_IN[v.type]} · ${v.label}`;
+      const near = reachable();
+      if (near?.jack) text = `${near.jack.parked ? 'Get in' : 'Steal'} · ${near.jack.label}`;
+      else if (near) text = `${VERB_IN[near.own.type]} · ${near.own.label}`;
     } else {
       text = VERB_OUT[controllerManager.activeMode];
     }
@@ -434,7 +446,7 @@ async function initApp() {
 
   // The mode bar's vehicle buttons: an arrow over the player points at that vehicle (click again, or Walk, to drop it),
   // with its distance over the button
-  const NOUNS = { car: 'taxi', cyclist: 'bike', helicopter: 'helicopter' };
+  const NOUNS = { car: 'car', cyclist: 'bike', helicopter: 'helicopter' };
   const guideBadges = new Map();
   modeButtons.forEach((btn) => {
     const mode = btn.getAttribute('data-mode');

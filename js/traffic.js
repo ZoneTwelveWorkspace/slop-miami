@@ -246,7 +246,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       reaction: 0.6 + Math.random() * 0.4,
       x: 0, z: 0, prevX: 0, prevZ: 0, tx: 0, tz: 1, nose: 0, yaw: 0, yawRate: 0, steer: 0, delta: 0,
       pitch: 0, roll: 0, pitchVel: 0, rollVel: 0, vx: 0, vz: 0, yawOffset: 0, yawVel: 0, impactTime: 0,
-      pAhead: Infinity, pRight: 0, pSpeed: 0, wheelSpin: Math.random() * Math.PI * 2
+      pAhead: Infinity, pRight: 0, pSpeed: 0, wheelSpin: Math.random() * Math.PI * 2,
+      // Off the road graph (edge null): parked where the player left it, or held as the player's own car (see takeCar)
+      parked: false, held: false
     };
   }
 
@@ -543,13 +545,13 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       m.vx = player.vx; m.vz = player.vz;
       m.yawRate = playerEntity.angularVel || 0;
       m.pitch = chassis.rotation.x; m.roll = chassis.rotation.z;
-      m.shape = shapeOf('taxi');
+      m.shape = shapeOf(playerEntity.bodyType || 'taxi');
       m.mass = 1700;
       m.ref = playerEntity;
       m.knocks = true;
     }
     for (const v of vehicles) {
-      if (!v.edge || Math.abs(v.x - focusX) > MOVER_RADIUS || Math.abs(v.z - focusZ) > MOVER_RADIUS) continue;
+      if ((!v.edge && !v.parked) || Math.abs(v.x - focusX) > MOVER_RADIUS || Math.abs(v.z - focusZ) > MOVER_RADIUS) continue;
       const m = take();
       const heading = v.yaw + v.yawOffset;
       m.x = v.x; m.z = v.z; m.y = 0;
@@ -1737,8 +1739,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   }
 
   // The player (its car, bike or self) against traffic vehicle v: kept apart (the player taking the share v can't, held
-  // by its path and the curb), momentum exchanged
+  // by its path and the curb), momentum exchanged. A parked car doesn't budge.
   function collideWithPlayer(v) {
+    const parked = !v.edge;
     const pe = player.entity;
     const reach = v.half + player.halfL + player.halfW;
     const prevX = pe.prevX ?? pe.position.x, prevZ = pe.prevZ ?? pe.position.z;
@@ -1757,12 +1760,13 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     a.vz = a.cos * (pe.speed || 0) + (pe.vz || 0);
     a.angularVel = pe.type === 'car' ? pe.angularVel || 0 : 0;
     readTrafficBody(v, b);
+    if (parked) b.mass = 1e6;
     const speed = touch(a, b);
     if (speed < 0) return;
     const pShare = b.mass / (a.mass + b.mass);
     pe.position.x = hit.ax + hit.nx * hit.depth * pShare;
     pe.position.z = hit.az + hit.nz * hit.depth * pShare;
-    shove(v, hit.bx - v.x - hit.nx * hit.depth * (1 - pShare), hit.bz - v.z - hit.nz * hit.depth * (1 - pShare));
+    if (!parked) shove(v, hit.bx - v.x - hit.nx * hit.depth * (1 - pShare), hit.bz - v.z - hit.nz * hit.depth * (1 - pShare));
     // what v's path or the curb kept it from taking
     const remainder = Math.max(0, hit.depth * (1 - pShare) + (v.x - hit.bx) * hit.nx + (v.z - hit.bz) * hit.nz);
     pe.position.x += hit.nx * remainder;
@@ -1770,7 +1774,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     if (pe.mesh) pe.mesh.position.copy(pe.position);
     if (speed <= 0) return;
 
-    writeTrafficVelocity(v, b);
+    if (!parked) writeTrafficVelocity(v, b);
     pe.speed = a.vx * a.sin + a.vz * a.cos;
     if (pe.type === 'car') {
       pe.vx = a.vx - a.sin * pe.speed;
@@ -1781,7 +1785,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       pe.rollVel -= (hit.nx * a.cos - hit.nz * a.sin) * kick * 0.2;
       pe.heaveVel += Math.min(0.7, kick * 0.06);
     }
-    impact(v, -hit.nx, -hit.nz, hit.impulse / b.mass);
+    if (!parked) impact(v, -hit.nx, -hit.nz, hit.impulse / b.mass);
     if (pe.type !== 'person') crunch(pe, v, 0.58, speed);
   }
 
@@ -1885,6 +1889,131 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   }
 
   // =========================================================================
+  // 6b. CARS THE PLAYER TAKES (carjack.js)
+  // =========================================================================
+  // The car (not bus) nearest (x, z) within `reach` m of its body, driving or parked: { car, dist }, or null
+  const nearCar = { car: null, dist: 0 };
+  function carNear(x, z, reach) {
+    nearCar.car = null;
+    for (const v of cars) {
+      if (!v.edge && !v.parked) continue;
+      const dx = x - v.x, dz = z - v.z;
+      if (Math.abs(dx) > v.half + reach + 1 || Math.abs(dz) > v.half + reach + 1) continue;
+      const h = v.yaw + v.yawOffset;
+      const fx = Math.sin(h), fz = Math.cos(h);
+      const along = dx * fx + dz * fz, across = dx * fz - dz * fx;
+      const d = Math.hypot(Math.max(0, Math.abs(along) - v.half), Math.max(0, Math.abs(across) - v.halfWidth));
+      if (d <= reach && (!nearCar.car || d < nearCar.dist)) {
+        nearCar.car = v;
+        nearCar.dist = d;
+      }
+    }
+    return nearCar.car ? nearCar : null;
+  }
+
+  // v leaves traffic as the player's car: held off the roads until parked again. Its driver (if it was driving) is
+  // pulled out of the driver's door, on its left, and thrown down on the road beside it.
+  function takeCar(v) {
+    if (v.edge) {
+      const h = v.yaw + v.yawOffset;
+      const fx = Math.sin(h), fz = Math.cos(h);
+      const out = v.halfWidth + 0.5;
+      const speed = 3.4;
+      pedestrianSystem.throwOut(v.x + fz * out + fx * 0.25, v.z - fx * out + fz * 0.25, h + Math.PI * 0.5,
+        fz * speed + fx * v.speed, -fx * speed + fz * v.speed, v.edge);
+    }
+    v.edge = v.conn = v.trail = v.commit = v.move = null;
+    v.parked = false;
+    v.held = true;
+    v.speed = v.acc = v.vx = v.vz = 0;
+  }
+
+  // The player's car of v's kind left at (x, z) facing `yaw`: v stands parked there, lamps off, until the player is far
+  function parkCar(v, x, z, yaw) {
+    v.edge = v.conn = v.trail = v.commit = v.move = null;
+    v.held = false;
+    v.parked = true;
+    v.x = v.prevX = x;
+    v.z = v.prevZ = z;
+    v.yaw = yaw;
+    v.tx = Math.sin(yaw);
+    v.tz = Math.cos(yaw);
+    v.yawOffset = v.yawVel = v.yawRate = v.nose = v.steer = v.delta = 0;
+    v.speed = v.acc = v.vx = v.vz = 0;
+    v.pitch = v.pitchVel = v.roll = v.rollVel = 0;
+    v.blink = 0;
+    v.shaken = 0;
+  }
+
+  // A car of `kind` to stand in for one the player had that never was traffic (the cab they start with): one off the
+  // roads, or else the furthest out of view
+  function spareCar(kind) {
+    let best = null, bestD = -1;
+    for (const v of cars) {
+      if (v.bodyType !== kind || v.held || v.parked || v.isPolice) continue;
+      if (!v.edge) return v;
+      const d = Math.hypot(v.x - focusX, v.z - focusZ) + (hasView && visible(v.x, v.z, 18) ? -1e4 : 0);
+      if (d > bestD) {
+        best = v;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  // v's body, to drive (controllers.js setCarLook): a stand-alone copy of its kind's traffic model, sharing its vertex
+  // buffers & material, so nothing new compiles. (The instance matrices keep the traffic mesh's length, which the
+  // shader is built for, with one instance drawn.) Its paint, livery & passengers are v's; `lamps.x` lights the brake
+  // lights. Police cars come with their light bar.
+  const carBodies = {};
+  function carBody(v) {
+    const kind = v.bodyType;
+    let b = carBodies[kind];
+    if (!b) {
+      const src = bodies[kind].near;
+      const geo = new THREE.BufferGeometry();
+      for (const [name, attr] of Object.entries(src.geometry.attributes)) {
+        if (!attr.isInstancedBufferAttribute) geo.setAttribute(name, attr);
+      }
+      geo.setIndex(src.geometry.index);
+      const n = src.instanceMatrix.count;
+      geo.setAttribute('paintColor', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3));
+      geo.setAttribute('carState', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+      geo.boundingBox = src.geometry.boundingBox;
+      geo.boundingSphere = src.geometry.boundingSphere;
+      const mesh = new THREE.InstancedMesh(geo, src.material, n);
+      mesh.count = 1;
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      const bar = policeLightbars[kind];
+      const lightbar = bar ? new THREE.InstancedMesh(bar.geometry, bar.material, bar.instanceMatrix.count) : null;
+      if (lightbar) {
+        lightbar.count = 1;
+        lightbar.castShadow = true;
+        lightbar.frustumCulled = false;
+      }
+      const state = geo.attributes.carState;
+      const lamps = {
+        get x() { return state.array[0]; },
+        set x(on) {
+          if (state.array[0] === on) return;
+          state.array[0] = on;
+          flagRange(state, 1);
+        },
+        w: 0 // (no reversing lights)
+      };
+      b = carBodies[kind] = { mesh, lightbar, carState: { value: lamps } };
+    }
+    const attrs = b.mesh.geometry.attributes;
+    attrs.paintColor.array.set(v.paint);
+    flagRange(attrs.paintColor, 1);
+    attrs.carState.array.set([0, 0, 0, v.style]);
+    flagRange(attrs.carState, 1);
+    return { kind, mesh: b.mesh, lightbar: v.isPolice ? b.lightbar : null, carState: b.carState,
+      halfL: v.halfL, halfW: v.halfWidth, half: v.half };
+  }
+
+  // =========================================================================
   // 7. RENDERING
   // =========================================================================
   // Beyond CAR_PROXY_DISTANCE, cars use the ~250-triangle stand-in with built-in wheels instead of the full lofted
@@ -1933,6 +2062,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   // v is heading for (left = +x)
   const lamps = [0, 0, 0];
   function lampState(v) {
+    if (v.parked) {
+      lamps[0] = lamps[1] = lamps[2] = 0;
+      return lamps;
+    }
     const hazard = clock < v.shaken; // (after a crash, see impact)
     const blinkOn = (v.blink !== 0 || hazard) && (clock + v.blinkPhase) % 0.8 <= 0.4;
     lamps[0] = v.acc < -0.8 || v.speed < 0.3 ? 1 : 0;
@@ -1988,7 +2121,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     dummy.scale.set(shadowW, 1.0, shadowL);
     dummy.updateMatrix();
     carShadowInst.setMatrixAt(visIdx, dummy.matrix);
-    considerLit(c, sinY, cosY);
+    if (!c.parked) considerLit(c, sinY, cosY);
 
     if (near) {
       const wi = wheelCars * 2;
@@ -2176,8 +2309,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       player.vx = player.fx * speed + (playerEntity.vx || 0);
       player.vz = player.fz * speed + (playerEntity.vz || 0);
     }
-    player.halfW = activeMode === 'cyclist' ? 0.35 : activeMode === 'person' ? 0.32 : 0.86;
-    player.halfL = activeMode === 'cyclist' ? 0.85 : activeMode === 'person' ? 0.32 : 2.18;
+    player.halfW = activeMode === 'cyclist' ? 0.35 : activeMode === 'person' ? 0.32 : playerEntity?.halfW ?? 0.86;
+    player.halfL = activeMode === 'cyclist' ? 0.85 : activeMode === 'person' ? 0.32 : playerEntity?.halfL ?? 2.18;
 
     // 1. Cars & buses
     // Limit attempted placements, not just successes, and rotate through the pool so an awkward location
@@ -2186,9 +2319,12 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     for (let scanned = 0; scanned < vehicles.length && budget > 0; scanned++) {
       const v = vehicles[vehicleCursor];
       vehicleCursor = (vehicleCursor + 1) % vehicles.length;
-      const d = v.edge ? Math.hypot(v.x - focusX, v.z - focusZ) : Infinity;
+      if (v.held) continue;
+      // (a car the player left parked stays until they are as far away as traffic is retired, then drives again)
+      const d = v.edge || v.parked ? Math.hypot(v.x - focusX, v.z - focusZ) : Infinity;
       if (d <= (jump ? NEAR_RADIUS : VEHICLE_RADIUS)) continue;
       budget--;
+      v.parked = false;
       spawnVehicle(v, jump ? 0 : 100, NEAR_RADIUS, !jump);
     }
     buildOccupancy();
@@ -2214,11 +2350,11 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       pose(v, dt);
     }
     if (player.active) {
-      for (const v of vehicles) if (v.edge) collideWithPlayer(v);
+      for (const v of vehicles) if (v.edge || v.parked) collideWithPlayer(v);
     }
     collideTraffic();
     for (const v of vehicles) {
-      if (!v.edge) continue;
+      if (!v.edge && !v.parked) continue;
       if (v.bus) renderBus(v);
       else renderCar(v);
     }
@@ -2289,7 +2425,12 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     peds: pedestrianSystem.peds,
     fallen: pedestrianSystem.fallen,
     setWorld: pedestrianSystem.setWorld,
-    network
+    network,
+    carNear,
+    takeCar,
+    parkCar,
+    spareCar,
+    carBody
   };
 }
 

@@ -1132,6 +1132,62 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     if (onHit) onHit(p, mover);
   }
 
+  // A driver the player pulls out of their car (traffic.js takeCar): someone not out on the sidewalks (or the furthest
+  // out of view) stands at (x, z) facing `yaw` and is flung along (vx, vz) to the ground. Once up, they go back to
+  // the sidewalk along `edge`, the road the car was on, and walk on.
+  function throwOut(x, z, yaw, vx, vz, edge) {
+    let p = null, far = -1;
+    for (let i = 0; i < NUM_PEDS; i++) {
+      const q = peds[i];
+      if (!q.placed) {
+        p = q;
+        break;
+      }
+      if (q.fall || (hasView && visible(q.x, q.z, 7))) continue;
+      const d = (q.x - focusX) * (q.x - focusX) + (q.z - focusZ) * (q.z - focusZ);
+      if (d > far) {
+        p = q;
+        far = d;
+      }
+    }
+    if (!p || !edge || !sidewalkTrack(edge)) return null;
+    if (p.conversation) endConversation(p.conversation);
+    Object.assign(p, track);
+    p.t = clamp((x - p.ax) * p.ux + (z - p.az) * p.uz, 0, p.len);
+    p.dir = Math.random() < 0.5 ? 1 : -1;
+    p.x = x;
+    p.z = z;
+    p.v = p.pause = 0;
+    p.waiting = false;
+    p.walkAt = -1;
+    p.avoidUntil = 0;
+    p.resumeDir = 0;
+    p.shift = p.shiftTarget = 0;
+    p.blocked = 0;
+    p.steerAt = 0;
+    p.steerRoom = p.steerCap = Infinity;
+    p.nextRoute = null;
+    p.nextLeg = 0;
+    p.goalTime = 0;
+    p.avoidCheck = clock + Math.random() * PED_AVOID_INTERVAL;
+    p.busy = crowdDensity(x, z);
+    p.restTime = clock + (25 + Math.random() * 45) / p.busy;
+    p.socialTime = clock + 5 + Math.random() * 15;
+    p._curbNode = null;
+    p.placed = true;
+    const rig = p.rig;
+    rig.reset(x, z, yaw, worldGround, p);
+    rig.ragdollPoints(_points);
+    const ragdoll = p.ragdoll || (p.ragdoll = new Ragdoll());
+    ragdoll.start(_points, rig.ragdollBind(_bind), rig.s, vx, 1.6, vz);
+    ragdoll.kick(vx, vz, Math.hypot(vx, vz));
+    const f = p.fall || (p.fall = p.fallState || (p.fallState = { mode: '', time: 0, lie: 0, start: 0, x: 0, z: 0, yaw: 0, ground: 0, rise: null, pose: null }));
+    f.mode = 'tumble';
+    f.time = 0;
+    f.lie = 0;
+    return p;
+  }
+
   function updateFall(p, dt) {
     if (p.fall.mode !== 'tumble' && movers.length) {
       // getting up, or on its way back: it can be knocked down again
@@ -1215,7 +1271,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
   const smoothstep = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
   return {
-    peds, meshes: pedCrowd.meshes, update, fallen,
+    peds, meshes: pedCrowd.meshes, update, fallen, throwOut,
     setWorld(w) { world = w; },
     setHitListener(listener) { onHit = listener; }
   };

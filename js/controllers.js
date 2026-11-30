@@ -78,10 +78,11 @@ function driveSpeed(speed, throttle, dt, drive) {
 // Walking surface for the player's pedestrian (its rig samples it around its feet)
 const personGround = (controllers, x, z) => controllers.getGroundHeight(x, z, 'person');
 
-function collisionBody(mode, radius, heading, margin = 0) {
+function collisionBody(mode, radius, heading, margin = 0, entity = null) {
   const car = mode === 'car';
   const sin = Math.sin(heading), cos = Math.cos(heading);
-  const hx = 0.86 + margin, hz = 2.18 + margin;
+  // (the car's footprint: the cab's, or a stolen car's)
+  const hx = (entity?.halfW ?? 0.86) + margin, hz = (entity?.halfL ?? 2.18) + margin;
   return {
     car, sin, cos, hx, hz, radius: radius + margin,
     extX: car ? Math.abs(cos) * hx + Math.abs(sin) * hz : radius + margin,
@@ -199,6 +200,41 @@ function createNYLicensePlateTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 16;
   return tex;
+}
+
+// Fit the player's car's wheels (the cab's, scaled to the body's wheel size), plates, headlights & contact shadow to
+// body `spec` (the cab's own, or a stolen car's)
+function fitCarParts(car, spec) {
+  const taxi = BODY_SPECS.taxi;
+  const scale = spec.wheelRadius / taxi.wheelRadius;
+  car.wheelRadius = spec.wheelRadius;
+  for (const w of car.wheels) {
+    w.steerPivot.position.set(w.side * spec.wheelX, spec.wheelRadius, w.isFront ? spec.wheelZ : -spec.wheelZ);
+    w.tire.scale.setScalar(scale);
+  }
+  for (const plate of car.plates) {
+    const front = plate.userData.front;
+    const y = spec.plates[front ? 0 : 1];
+    plate.position.set(0, y, carTipZ(spec, y, front) + (front ? 0.003 : -0.003));
+    plate.rotation.x = Math.atan((carTipZ(spec, y + 0.07, front) - carTipZ(spec, y - 0.07, front)) / 0.14);
+  }
+  for (const spot of car.headLights) placeVehicleHeadlight(spot, spec, spot.userData.side);
+  // The chase camera backs off and rises over a longer, taller body (a van's high roof over its cab)
+  const roof = (s) => Math.max(...s.cabin.roofY.map((p) => p[1])) + (s.cargo ? Math.max(...s.cargo.rise.map((p) => p[1])) : 0);
+  const taller = roof(spec) - roof(taxi);
+  const longer = spec.zFront - spec.zRear - (taxi.zFront - taxi.zRear);
+  car.chaseDistance = 5.5 + longer * 0.5 + taller * 2.5;
+  car.chaseHeight = 2.12 + taller * 1.2;
+  car.cameraTargetOffset.y = 0.96 + taller * 0.5;
+  if (spec === taxi) {
+    car.carShadow.scale.set(1, 1, 1);
+    car.carShadow.position.z = 0;
+  } else {
+    // as traffic.js sizes each kind's
+    const halfWidth = Math.max(...spec.halfWidth.map((p) => p[1])) + spec.archFlare;
+    car.carShadow.scale.set((2 * halfWidth + 0.33) / 2.22, 1, (spec.zFront - spec.zRear + 0.55) / 5.05);
+    car.carShadow.position.z = (spec.zFront + spec.zRear) / 2;
+  }
 }
 
 class ThirdPersonControllerManager {
@@ -374,9 +410,10 @@ class ThirdPersonControllerManager {
   nearestVehicle() {
     const p = this.entities.person;
     let best = null;
-    for (const [type, halfL, halfW, reach] of VEHICLE_REACH) {
+    for (const [type, bodyL, bodyW, reach] of VEHICLE_REACH) {
       const v = this.entities[type];
       if (!v || (type === 'helicopter' && v.position.y > HELI_LANDED_Y)) continue;
+      const [halfL, halfW] = v.reach ?? [bodyL, bodyW];
       const dx = p.position.x - v.position.x, dz = p.position.z - v.position.z;
       const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
       const along = dx * fx + dz * fz, across = dx * fz - dz * fx;
@@ -425,6 +462,28 @@ class ThirdPersonControllerManager {
     this.setMode('person');
     this.teleportActiveTo(e.position.x + Math.cos(h) * side, e.position.z - Math.sin(h) * side, h);
     return { action: 'exit', mode: 'person', from: mode, label: e.label };
+  }
+
+  /** From on foot to the wheel of the car, which is moved to (x, z) facing `heading` at `speed` (carjack.js) */
+  takeWheel(x, z, heading, speed = 0) {
+    const c = this.entities.car;
+    this.resetInput();
+    this.entities.person.speed = 0;
+    this.setMode('car');
+    c.position.set(x, this.getGroundHeight(x, z, 'car'), z);
+    c.prevX = x;
+    c.prevZ = z;
+    c.heading = heading;
+    c.speed = speed;
+    c.vx = c.vz = c.angularVel = c.steerAngle = 0;
+    c.pitchVel = c.rollVel = c.heaveY = c.heaveVel = 0;
+    c.chassisPivot.rotation.x = c.chassisPivot.rotation.z = 0;
+    c.chassisPivot.position.y = 0;
+    c.lastCollisionSpark = null;
+    for (const wheel of c.wheels) if (wheel.isFront) wheel.steerPivot.rotation.y = 0;
+    c.mesh.position.copy(c.position);
+    c.mesh.rotation.y = heading;
+    return { action: 'enter', mode: 'car', label: c.label };
   }
 
   teleportActiveTo(x, z, heading = Math.PI, savedAltitude = null) {
@@ -490,7 +549,7 @@ class ThirdPersonControllerManager {
     const heli = this.activeMode === 'helicopter';
     const radius = heli ? 4.5 : this.activeMode === 'person' ? 0.48 : 0.65;
     const sinH = Math.sin(heading), cosH = Math.cos(heading);
-    const shape = collisionBody(this.activeMode, radius, heading, 0.1);
+    const shape = collisionBody(this.activeMode, radius, heading, 0.1, this.getActiveEntity());
     const reach = Math.max(shape.extX, shape.extZ);
     const margin = heli ? 6000 : 0;
     const entity = this.getActiveEntity();
@@ -619,20 +678,22 @@ class ThirdPersonControllerManager {
       polygonOffsetUnits: -2
     });
     const doorMid = (spec.doors[0] + spec.doors[1]) / 2;
+    const taxiParts = [carBodyMesh];
     for (const side of [-1, 1]) {
       const decal = new THREE.Mesh(buildCarSidePatch(spec, side, doorMid - 0.36, doorMid + 0.36, 0.53, 0.81, 0.003), doorDecalMat);
       chassisPivot.add(decal);
+      taxiParts.push(decal);
     }
 
     // 3. High-Detail NY Empire Gold License Plates on the raked bumpers, tilted to follow the fascias
     const nyPlateTex = createNYLicensePlateTexture();
     const nyPlateMat = new THREE.MeshStandardNodeMaterial({ map: nyPlateTex, roughness: 0.28 });
+    const plates = [];
     for (const front of [true, false]) {
-      const y = spec.plates[front ? 0 : 1];
       const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.008), nyPlateMat);
-      plate.position.set(0, y, carTipZ(spec, y, front) + (front ? 0.003 : -0.003));
-      plate.rotation.x = Math.atan((carTipZ(spec, y + 0.07, front) - carTipZ(spec, y - 0.07, front)) / 0.14);
+      plate.userData.front = front;
       chassisPivot.add(plate);
+      plates.push(plate);
     }
 
     // 3b. Brake, reverse & turn lights are lit by the taxi material from its carState uniform (see updateCar)
@@ -652,13 +713,12 @@ class ThirdPersonControllerManager {
     ];
     for (const wc of wheelCoords) {
       const steerPivot = new THREE.Group();
-      steerPivot.position.set(wc.side * spec.wheelX, spec.wheelRadius, wc.z);
       const tire = new THREE.Mesh(wc.side < 0 ? leftWheelGeo : rightWheelGeo, taxiWheelMat);
       tire.castShadow = true;
       tire.receiveShadow = true;
       steerPivot.add(tire);
       root.add(steerPivot);
-      wheels.push({ steerPivot, tire, isFront: wc.isFront });
+      wheels.push({ steerPivot, tire, isFront: wc.isFront, side: wc.side });
     }
 
     // 5. Ground contact shadow and paired headlight spotlights
@@ -672,21 +732,30 @@ class ThirdPersonControllerManager {
     const headLights = [];
     for (const side of [-1, 1]) {
       const spot = createVehicleHeadlight();
-      placeVehicleHeadlight(spot, spec, side);
+      spot.userData.side = side;
       chassisPivot.add(spot, spot.target);
       headLights.push(spot);
     }
 
     this.scene.add(root);
 
-    return {
+    const car = {
       type: 'car',
       label: 'Miami Taxi',
+      bodyType: 'taxi',
       mesh: root,
       chassisPivot,
       carState,
+      taxiState: carState,
+      taxiParts,
+      plates,
+      carShadow,
       headLights,
       wheels,
+      look: null, // a stolen car's body in place of the cab's (see setCarLook)
+      halfL: 2.18, // collision half length & width
+      halfW: 0.86,
+      reach: [2.45, 1.0], // body half length & width for getting in
       position: new THREE.Vector3(3.6, 0.0, SPAWN_Z + 12),
       prevX: 3.6,
       prevZ: SPAWN_Z + 12,
@@ -706,6 +775,34 @@ class ThirdPersonControllerManager {
       chaseDistance: 5.5,
       chaseHeight: 2.12
     };
+    fitCarParts(car, spec);
+    return car;
+  }
+
+  /**
+   * The car's body: a stolen car's (traffic.js carBody: { kind, mesh, lightbar, carState, halfL, halfW, half }, with
+   * `label`), or the cab the player starts with again (null). The wheels, plates, lights & shadow move to fit it.
+   */
+  setCarLook(look = null) {
+    const c = this.entities.car;
+    if (c.look) {
+      c.chassisPivot.remove(c.look.mesh);
+      if (c.look.lightbar) c.chassisPivot.remove(c.look.lightbar);
+    }
+    c.look = look;
+    for (const part of c.taxiParts) part.visible = !look;
+    if (look) {
+      c.chassisPivot.add(look.mesh);
+      if (look.lightbar) c.chassisPivot.add(look.lightbar);
+    }
+    c.bodyType = look ? look.kind : 'taxi';
+    c.label = look ? look.label : 'Miami Taxi';
+    c.halfL = look ? look.halfL : 2.18;
+    c.halfW = look ? look.halfW : 0.86;
+    c.reach = look ? [look.half + 0.2, look.halfW + 0.14] : [2.45, 1.0];
+    if (c.carState) c.carState.value.x = c.carState.value.w = 0;
+    c.carState = look ? look.carState : c.taxiState;
+    fitCarParts(c, BODY_SPECS[c.bodyType]);
   }
 
   // =========================================================================
@@ -1055,7 +1152,7 @@ class ThirdPersonControllerManager {
       }
     }
 
-    const body = collisionBody(mode, radius, carEntity ? carEntity.heading : 0);
+    const body = collisionBody(mode, radius, carEntity ? carEntity.heading : 0, 0, carEntity);
     const { sin: sinH, cos: cosH, extX, extZ } = body;
     const contact = this._buildingContact ??= { nx: 0, nz: 0, depth: 0 };
 
@@ -1074,7 +1171,7 @@ class ThirdPersonControllerManager {
           const sin = carEntity ? sinH : Math.sin(entity.heading);
           const cos = carEntity ? cosH : Math.cos(entity.heading);
           const approachSpeed = -((sin * entity.speed + (entity.vx || 0)) * nx + (cos * entity.speed + (entity.vz || 0)) * nz);
-          const support = carEntity ? Math.abs(nx * cos - nz * sin) * 0.86 + Math.abs(nx * sin + nz * cos) * 2.18 : radius;
+          const support = carEntity ? Math.abs(nx * cos - nz * sin) * body.hx + Math.abs(nx * sin + nz * cos) * body.hz : radius;
           this.reportCollision(entity, c, 'building', pos.x - nx * support, pos.y + (heli ? 1.1 : 0.56), pos.z - nz * support,
             nx, 0, nz, approachSpeed);
         }
@@ -1421,7 +1518,7 @@ class ThirdPersonControllerManager {
     }
 
     const forwardDist = (c.position.x - prevX) * Math.sin(c.heading) + (c.position.z - prevZ) * Math.cos(c.heading);
-    const rawWheelStep = forwardDist / 0.35;
+    const rawWheelStep = forwardDist / c.wheelRadius;
     const wheelStep = Math.sign(rawWheelStep) * Math.min(Math.abs(rawWheelStep), 0.48);
     c.wheelSpin = (c.wheelSpin + wheelStep) % (Math.PI * 2);
     for (const w of c.wheels) {
