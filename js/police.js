@@ -3,7 +3,7 @@
 // the rest are sent in from out of sight. They take the shortest way by road to where the player was last seen (one-way
 // streets or not), drive straight at them once in sight and ram them. Traffic pulls over for them (traffic.js pullOver);
 // out of the camera's sight they drive through it. Standing still (or stopped at the wheel) with a police car beside you
-// gets you arrested; keeping out of their sight long enough loses them.
+// gets you arrested (arrest.js plays it); keeping out of their sight long enough loses them.
 
 const MAX_STARS = 5;
 const CHASERS = [0, 2, 3, 4, 5, 6]; // police cars on the chase by stars (as many as the fleet has free)
@@ -81,7 +81,8 @@ function streetNear(graph, x, z) {
 class Police {
   /**
    * controllers: the player (controllers.js); traffic: traffic.js's system, whose police cars give chase.
-   * onArrest(): the player has been arrested (get them out of their vehicle).
+   * onArrest(car): the player has been arrested by police car `car`: play it, then call finishArrest(). The police
+   * stand still meanwhile. (Without it the stars just go.)
    */
   constructor(controllers, traffic, { onArrest } = {}) {
     this.controllers = controllers;
@@ -89,6 +90,7 @@ class Police {
     this.onArrest = onArrest;
     this.graph = buildGraph(traffic.network);
     this.stars = 0;
+    this.arresting = false;
     this.chasers = []; // { v, prev, next, after, roam, direct, clear, losAt, stuck, reverse, body }
     this.clock = 0;
     this.reportUntil = -Infinity; // until when they know where the player is, seen or not (after a crime)
@@ -126,6 +128,15 @@ class Police {
     this.unseen = 0;
     if (!was) this.dispatchIn = 0.8;
     this.note(kind === 'ram' ? 'Hit a police car' : 'Car theft', true);
+  }
+
+  /** The arrest is over (with the screen black): no stars, and the police cars on the chase gone */
+  finishArrest() {
+    this.arresting = false;
+    this.stars = 0;
+    this.arrest = 0;
+    for (const c of this.chasers) if (c.v.chasing) this.traffic.release(c.v);
+    this.chasers.length = 0;
   }
 
   /** No more stars: the police go back to their rounds */
@@ -344,6 +355,10 @@ class Police {
   update(dt) {
     this.clock += dt;
     const p = this.playerState();
+    if (this.arresting) {
+      for (const c of this.chasers) this.drive(c, dt, p, p.x, p.z, true);
+      return;
+    }
     const wanted = this.stars > 0;
 
     // Seen? (a chaser near enough with nothing in the way, or a patrol car close by)
@@ -380,13 +395,19 @@ class Police {
 
     // Arrested: standing still (or stopped at the wheel) with a police car stopped beside them
     if (this.stars > 0 && p.mode !== 'helicopter' && p.speed < ARREST_SPEED) {
-      const caught = this.chasers.some((c) => !c.leaving && Math.abs(c.v.speed) < 4
+      const by = this.chasers.find((c) => !c.leaving && Math.abs(c.v.speed) < 4
         && Math.hypot(c.v.x - p.x, c.v.z - p.z) < ARREST_REACH + c.v.half);
-      this.arrest = caught ? this.arrest + dt : Math.max(0, this.arrest - dt);
+      this.arrest = by ? this.arrest + dt : Math.max(0, this.arrest - dt);
+      if (this.arrest > ARREST_TIME && this.onArrest) {
+        this.arresting = true;
+        this.arrest = 0;
+        this.onArrest(by.v);
+        this.renderHud();
+        return;
+      }
       if (this.arrest > ARREST_TIME) {
         this.clear();
         this.note('Arrested');
-        this.onArrest?.();
       }
     } else {
       this.arrest = Math.max(0, this.arrest - dt);
@@ -524,6 +545,14 @@ class Police {
         aimZ = o.z - fx * side * room + fz * (o.half + 2);
       }
       if (Math.abs(across) < room * 0.6 && along < 9) want = Math.min(want, Math.max(3, (o.speed || 0) + along * 0.6));
+    }
+
+    if (this.arresting) {
+      // (an arrest under way: standing still)
+      aimX = v.x + fx * 10;
+      aimZ = v.z + fz * 10;
+      want = 0;
+      c.reverse = 0;
     }
 
     // Steering & throttle (a bicycle model, as traffic's drivers), backing up to turn round or to get unstuck

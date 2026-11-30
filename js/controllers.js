@@ -333,7 +333,13 @@ class ThirdPersonControllerManager {
     const gamepad = this._gamepadKeys[action] || false;
     const strength = Math.max(keyboard, touch, gamepad);
     // Preserve digital button values while allowing either analog source to be strongest.
-    this.keys[action] = keyboard === true || touch === true || gamepad === true ? true : strength || false;
+    this.keys[action] = this.inputLocked ? false : keyboard === true || touch === true || gamepad === true ? true : strength || false;
+  }
+
+  /** While locked (a cut-scene: police.js's arrest), the player's keys, sticks & touches move nothing */
+  setInputLocked(locked) {
+    this.inputLocked = locked;
+    this.resetInput();
   }
 
   _setAnalogInput(source, action, value) {
@@ -1252,6 +1258,8 @@ class ThirdPersonControllerManager {
           p.customModel.update(dt, p.speed, jumpAir > 0.05);
         } else {
           p.rig.update(dt, p.position.x, p.position.z, p.heading, personGround, this, jumpAir);
+          // (arms held up, or cuffed: see arrest.js)
+          if (p.armPose) p.rig.holdArms(p.armPose.mode, p.armPose.w);
           p.crowd.begin();
           p.crowd.add(p.rig, 0);
           p.crowd.end();

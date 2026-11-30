@@ -24,6 +24,7 @@ import { attachEmbedApi, announceReady } from './embed-api.js';
 import { VehicleGuide } from './vehicle-guide.js';
 import { Carjacker } from './carjack.js';
 import { Police } from './police.js';
+import { ArrestScene } from './arrest.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 
@@ -211,16 +212,10 @@ async function initApp() {
   const vehicleGuide = new VehicleGuide(scene, controllerManager);
   // [E] at a car in traffic pulls its driver out and drives off in it (js/carjack.js)
   const carjacker = new Carjacker(controllerManager, trafficSystem);
-  // Stars for carjacking & hitting police cars, and the police cars that come after you (js/police.js): arrested, you're
-  // taken out of your vehicle
+  // Stars for carjacking & hitting police cars, and the police cars that come after you (js/police.js); an arrest plays
+  // as a cut-scene (js/arrest.js)
   const police = new Police(controllerManager, trafficSystem, {
-    onArrest: () => {
-      if (controllerManager.activeMode === 'person') return;
-      controllerManager.getActiveEntity().speed = 0;
-      if (controllerManager.interact().action !== 'exit') return;
-      syncModeUI();
-      cameraSystem.resetForTeleport();
-    }
+    onArrest: (car) => arrestScene.start(car, () => police.finishArrest())
   });
 
   function savePlayerState() {
@@ -233,6 +228,7 @@ async function initApp() {
   }
 
   const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
+  const arrestScene = new ArrestScene(scene, controllerManager, cameraSystem, trafficSystem, { onModeChange: () => syncModeUI() });
   const touchControls = new TouchControls(controllerManager);
   const soundButton = document.getElementById('btn-sound');
   const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, highwayTraffic, streetDetails }, {
@@ -426,6 +422,7 @@ async function initApp() {
     return own ? { own } : null;
   }
   function interactVehicle() {
+    if (arrestScene.active) return;
     const jack = controllerManager.activeMode === 'person' ? reachable()?.jack : null;
     const r = jack ? carjacker.take(jack) : controllerManager.interact();
     if (r.jacked) police.crime('carjack');
@@ -657,6 +654,7 @@ async function initApp() {
   }
 
   function teleportTo(x, z, heading = Math.PI) {
+    if (arrestScene.active) return;
     // On foot, the taxi comes along: parked on the street at the destination, you on the curb beside it
     let destination;
     if (controllerManager.activeMode === 'person') {
@@ -877,6 +875,7 @@ async function initApp() {
     // Update 3rd-person controllers, camera, signals, traffic & vehicle collisions, building LODs, and dynamic shadow focus
     gamepadControls.update(dt);
     controllerManager.update(dt, elapsed, cameraSystem.initialized ? cameraSystem.currentPos : null);
+    arrestScene.update(dt);
     vehicleGuide.update(dt, cameraSystem.camera);
     updateInteractPrompt();
     cameraSystem.update(dt, elapsed);

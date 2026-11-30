@@ -350,6 +350,12 @@ class CameraSystem {
       }
     }
 
+    // A cut-scene's shot (arrest.js): { pos, look } in place of the camera's own framing
+    if (this.cinematic) {
+      desiredPos.copy(this.cinematic.pos);
+      desiredLook.copy(this.cinematic.look);
+    }
+
     if (!this.initialized || this.activePresetId === 'pov') {
       this.currentPos.copy(desiredPos);
       this.currentLookAt.copy(desiredLook);

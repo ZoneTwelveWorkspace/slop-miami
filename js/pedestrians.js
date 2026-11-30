@@ -844,6 +844,25 @@ function personAppearance(seed, female) {
 }
 
 /**
+ * A uniform: the seed's face, hair, beard & glasses in `top` (a TOP key) of topColor, tucked into trousers of
+ * legsColor, with leather shoes of shoeColor (hex colours)
+ */
+function uniformAppearance(seed, female, { top = 'TEE', topColor, legsColor, shoeColor = 0x1a1a1c }) {
+  const look = personAppearance(seed, female);
+  const code = look[10];
+  const face = Math.floor((code % 96) / 16 + 0.01); // beard + 3 * glasses
+  look[2] = look[3] = packColor(topColor);
+  look[4] = packColor(legsColor);
+  look[6] = packColor(shoeColor);
+  look[7] = packColor(0x191816);
+  look[8] = 0.905; // (tucked in)
+  look[9] = -1;
+  look[10] = TOP[top] + 16 * face + 384 * (female ? 1 : 0);
+  look[11] -= look[11] % 2; // (no sneakers)
+  return look;
+}
+
+/**
  * The appearance vec4s of the instance, read in the vertex stage: the packed colours (unpack them with unpackColor
  * once picked per part) and the outfit values the bind-pose morphs & varyings need.
  */
@@ -1517,9 +1536,10 @@ function ankleAt(px, py, pz, yaw, pitch, pivot, s, out) {
 class PersonRig {
   /**
    * @param {object} o - seed (dresses them), scale (height / 1.75 m), female, girth (build, ~0.9-1.15),
-   *   hair (0 short .. 0.5 voluminous .. 1 long), armSwing & stride (gait personality, ~1)
+   *   hair (0 short .. 0.5 voluminous .. 1 long), armSwing & stride (gait personality, ~1), uniform (dressed in one
+   *   instead, see uniformAppearance)
    */
-  constructor({ seed = 0, scale = 1, female = false, girth = 1, hair = 0.2, armSwing = 1, stride = 1 } = {}) {
+  constructor({ seed = 0, scale = 1, female = false, girth = 1, hair = 0.2, armSwing = 1, stride = 1, uniform = null } = {}) {
     this.seed = seed;
     this.s = scale;
     this.female = female ? 1 : 0;
@@ -1572,7 +1592,7 @@ class PersonRig {
     this.posed = false; // lying or getting up, off the gait: the next walking update stands it afresh
     this.feet = [makeFoot(1), makeFoot(-1)];
     this.pose = new Float32Array(STRIDE * 4);
-    this.pose.set(personAppearance(seed, this.female), APPEARANCE * 4);
+    this.pose.set(uniform ? uniformAppearance(seed, female, uniform) : personAppearance(seed, this.female), APPEARANCE * 4);
     this.pose.set([seed, this.female, girth, hair], (STRIDE - 1) * 4);
   }
 
@@ -2607,6 +2627,36 @@ class PersonRig {
   }
 
   /**
+   * Arms held in a pose over the ones update() solved (call it after): 'up' (hands up), 'back' (wrists together behind
+   * the back, cuffed) or 'hold' (both hands reaching forward, onto someone's arms), blended in by `w` (0 .. 1) from
+   * arms hanging at rest
+   */
+  holdArms(mode, w) {
+    const hold = HOLDS[mode];
+    if (!hold || w <= 0) return;
+    const s = this.s;
+    const a = this.pose;
+    const o = BONE.CHEST * 8;
+    _qHold.set(a[o], a[o + 1], a[o + 2], a[o + 3]);
+    _holdChest.copy(this.bind[BONE.CHEST]).applyQuaternion(_qHold).multiplyScalar(s).add(_v.set(a[o + 4], a[o + 5], a[o + 6]));
+    const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
+    // (x to the left, y up, z forward, in the body's frame) to world
+    const world = (lx, ly, lz, out) => out.set(lx * cosY + lz * sinY, ly, -lx * sinY + lz * cosY);
+    const k = w * w * (3 - 2 * w);
+    for (let i = 0; i < 2; i++) {
+      const side = SIDES[i];
+      this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qHold, _holdChest, _shoulder);
+      const [hx, hy, hz] = hold.hand;
+      const [px, py, pz] = hold.elbow;
+      world(side * lerp(0.04, hx, k), lerp(-0.52, hy, k), lerp(0.03, hz, k), _target).multiplyScalar(s).add(_shoulder);
+      world(side * lerp(0.3, px, k), lerp(0, py, k), lerp(-1, pz, k), _pole);
+      world(...hold.front, _fwd);
+      this.limb(LIMB.upperArm[i], LIMB.forearm[i], _shoulder, _target, UPPER_ARM * s, (FOREARM + 0.07) * s, _pole, _fwd,
+        side * ARM_BIND_ABDUCTION);
+    }
+  }
+
+  /**
    * Riding a bicycle: `root` (Object3D) is the bike frame (pose in its parent's space, e.g. the scene), `crank` the
    * pedal crank angle. Seat, bars and bottom bracket in the frame's space (metres, +Z forward).
    */
@@ -2656,6 +2706,16 @@ class PersonRig {
   }
 }
 
+
+// holdArms() poses: where each hand goes from its shoulder and which way the elbow bends (the body's frame, x towards
+// the arm's own side, y up, z forward; hands in metres for a 1.75 m person), and the arm's front
+const HOLDS = {
+  up: { hand: [0.2, 0.43, 0.1], elbow: [1, -0.35, 0], front: [0, 0, 1] },
+  back: { hand: [-0.13, -0.42, -0.2], elbow: [0.7, 0, -1], front: [0, 0, 1] },
+  hold: { hand: [-0.08, -0.16, 0.44], elbow: [0.6, -1, 0], front: [0, 1, 0] }
+};
+const _qHold = new THREE.Quaternion();
+const _holdChest = new THREE.Vector3();
 
 // The bind pose's bone frames as fromRagdoll() makes them (inverted, to take them out of the frames it finds), and the
 // pelvis joint from the hips' midpoint

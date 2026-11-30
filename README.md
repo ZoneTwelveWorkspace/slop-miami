@@ -96,8 +96,9 @@ What changed from the New York original (see [PORTING.md](PORTING.md) for the ma
 - Wanted level: pulling a driver out of their car, or driving into a police car, earns a star (up to five, top right).
   Police cruisers then come after you, more with each star: one nearby leaves its rounds, the rest are sent in from out
   of sight, taking the shortest way by road and ramming you once they see you; traffic pulls over for them and they
-  show on the radar. Stop with a police car beside you and you're arrested; stay out of their sight long enough (14 s
-  at one star, 4 s more per star) and you lose them (`js/police.js`).
+  show on the radar. Stop with a police car beside you and you're arrested, in a short cut-scene: hands up, an officer
+  gets out and cuffs you, then you're free again with no stars (`js/arrest.js`). Stay out of their sight long enough
+  (14 s at one star, 4 s more per star) and you lose them (`js/police.js`).
 - Biscayne Bay's turquoise water, Miami Beach across the bay, Miami teleports and scenic cameras.
 
 ## License and data
