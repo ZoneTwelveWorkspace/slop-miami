@@ -1,0 +1,129 @@
+import * as THREE from 'three/webgpu';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+
+// An external glTF / GLB character for the player on foot, loaded from any URL (a CDN serving it with CORS headers).
+// The model is scaled to a person's height with its feet on the ground and its front along +z (the way glTF models
+// face), and its animation clips (idle / walk / run / jump, found by name) are blended by the walking speed.
+// controllers.js hangs it under the walker's root, which follows the player's position & heading.
+
+const CLIP_PATTERNS = {
+  idle: /idle|stand|breath|rest|wait/i,
+  walk: /walk/i,
+  run: /run|jog|sprint/i,
+  jump: /jump|fall|air|leap/i
+};
+// Above this many triangles the model casts no sun shadow (see below)
+const SHADOW_TRIANGLE_LIMIT = 200000;
+// Speeds (m/s) the clips are authored at, so their feet don't slide: playback rate = speed / authored speed
+const AUTHORED_SPEED = { walk: 1.4, run: 5.0 };
+
+/**
+ * Loads the model at `url`. Options: height (m), yaw (rotation in radians so the model faces +z; 'auto' turns a model
+ * that is clearly deeper along x than along z, i.e. one facing sideways, by a quarter turn).
+ * Resolves to { object, update(dt, speed, airborne), clips: [names], dispose() }.
+ */
+async function loadPlayerModel(url, { height = 1.78, yaw = 'auto', onProgress = null } = {}) {
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  loader.setCrossOrigin('anonymous');
+  const gltf = await loader.loadAsync(url, onProgress ? (e) => onProgress(e.loaded, e.lengthComputable ? e.total : 0) : undefined);
+  const model = gltf.scene || gltf.scenes[0];
+  if (!model) throw new Error('the file has no scene');
+
+  // Fit: scale to the height, feet at y = 0, centred over the origin
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model, true);
+  const size = box.getSize(new THREE.Vector3());
+  if (!(size.y > 0)) throw new Error('the model has no size');
+  const scale = height / size.y;
+  const holder = new THREE.Group();
+  holder.name = 'PlayerModel';
+  const fit = new THREE.Group();
+  fit.scale.setScalar(scale);
+  fit.position.set(-(box.min.x + box.max.x) / 2 * scale, -box.min.y * scale, -(box.min.z + box.max.z) / 2 * scale);
+  fit.add(model);
+  const autoYaw = size.z > size.x * 1.5 ? -Math.PI / 2 : 0;
+  holder.rotation.y = yaw === 'auto' || !Number.isFinite(yaw) ? autoYaw : yaw;
+  holder.add(holder.userData.fit = fit);
+  // Heavy models (AI-generated meshes run to millions of triangles) skip the sun's shadow passes, which would draw
+  // them again for every cascade; the walker's contact shadow still grounds them
+  let triangles = 0;
+  model.traverse((o) => {
+    if (o.isMesh && o.geometry) triangles += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+  });
+  const castShadow = triangles <= SHADOW_TRIANGLE_LIMIT;
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = castShadow;
+    o.receiveShadow = true;
+    o.frustumCulled = false; // skinned bounds don't follow the animation
+  });
+
+  // Animations: pick a clip per role by its name, else none (a static model still stands and turns)
+  const mixer = gltf.animations.length ? new THREE.AnimationMixer(model) : null;
+  const actions = {};
+  if (mixer) {
+    for (const [role, re] of Object.entries(CLIP_PATTERNS)) {
+      const clip = gltf.animations.find((c) => re.test(c.name) && !Object.values(actions).some((a) => a.getClip() === c));
+      if (clip) actions[role] = mixer.clipAction(clip);
+    }
+    // A single unnamed clip: use it for walking
+    if (!Object.keys(actions).length) actions.walk = mixer.clipAction(gltf.animations[0]);
+    for (const a of Object.values(actions)) {
+      a.enabled = true;
+      a.setEffectiveWeight(0);
+      a.play();
+    }
+  }
+  const weights = { idle: 0, walk: 0, run: 0, jump: 0 };
+  // Static models bob a little while moving so they don't glide
+  let bobPhase = 0;
+
+  function update(dt, speed, airborne) {
+    const s = Math.abs(speed);
+    if (!mixer) {
+      bobPhase += dt * s * 2.2;
+      fit.position.y = -box.min.y * scale + (s > 0.3 ? Math.abs(Math.sin(bobPhase)) * 0.05 : 0);
+      return;
+    }
+    // Target weights: jump while airborne, else idle -> walk -> run by speed (falling back to whatever clips exist)
+    const target = { idle: 0, walk: 0, run: 0, jump: 0 };
+    if (airborne && actions.jump) target.jump = 1;
+    else if (s < 0.3) target[actions.idle ? 'idle' : actions.walk ? 'walk' : 'run'] = 1;
+    else if (s < 3.2 || !actions.run) target[actions.walk ? 'walk' : 'run'] = 1;
+    else if (s < 4.2 && actions.walk) {
+      const t = (s - 3.2) / 1.0;
+      target.walk = 1 - t;
+      target.run = t;
+    } else target.run = 1;
+    const k = 1 - Math.exp(-dt * 10);
+    for (const role of Object.keys(weights)) {
+      weights[role] += (target[role] - weights[role]) * k;
+      const a = actions[role];
+      if (!a) continue;
+      a.setEffectiveWeight(weights[role]);
+      if (role === 'walk' || role === 'run') a.timeScale = s > 0.3 ? Math.min(2.2, Math.max(0.5, s / AUTHORED_SPEED[role])) : 1;
+    }
+    // A model whose only clip stands in for walking: hold it still when standing
+    if (!actions.idle && actions.walk && !actions.run) actions.walk.timeScale = s > 0.3 ? actions.walk.timeScale : 0;
+    mixer.update(dt);
+  }
+
+  return {
+    object: holder,
+    update,
+    clips: gltf.animations.map((c) => c.name),
+    roles: Object.fromEntries(Object.entries(actions).map(([r, a]) => [r, a.getClip().name])),
+    size: { height: size.y, scale },
+    yaw: holder.rotation.y,
+    triangles: Math.round(triangles),
+    castShadow,
+    dispose() {
+      if (mixer) mixer.stopAllAction();
+      holder.removeFromParent();
+    }
+  };
+}
+
+export { loadPlayerModel };

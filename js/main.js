@@ -20,6 +20,7 @@ import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { NYCMapSystem } from './nyc-map.js';
+import { attachEmbedApi, announceReady } from './embed-api.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 
@@ -197,6 +198,9 @@ async function initApp() {
       controllerManager.teleportActiveTo(x, z, sp.heading, alt);
     }
   }
+
+  // The player's model from an embedding page or ?player=<url> (js/embed-api.js), loaded in the background
+  attachEmbedApi(controllerManager);
 
   function savePlayerState() {
     try {
@@ -866,6 +870,7 @@ async function initApp() {
         initTimings = null;
         setLoadingProgress(1);
         if (loadingOverlay) loadingOverlay.classList.add('hidden');
+        announceReady();
         audioSystem.ready = true;
       });
     }

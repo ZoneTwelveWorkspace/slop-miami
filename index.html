@@ -7,6 +7,14 @@
   <link rel="icon" href="data:," />
   <meta name="description" content="A free-roam 3D Downtown Miami & Brickell built on Slop New York (three.js WebGPURenderer & TSL): real OpenStreetMap streets and buildings, walk, drive, cycle or fly over Biscayne Bay." />
   <!-- three.js r188dev, pinned to dev commit 1d37728, vendored in vendor/three/ (tools/vendor-three.mjs) -->
+  <script>
+    // Embedding (js/embed-api.js): keep the parent page's postMessage requests that arrive before the modules load
+    window.__slopEarlyMessages = [];
+    window.addEventListener('message', function (e) {
+      var q = window.__slopEarlyMessages;
+      if (q && e.data && e.data.target === 'slop-miami') q.push(e);
+    });
+  </script>
   <script type="importmap">
     {
       "imports": {

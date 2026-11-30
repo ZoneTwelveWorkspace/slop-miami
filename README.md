@@ -15,6 +15,30 @@ python3 -m http.server 8000
 # open http://localhost:8000/
 ```
 
+## Embedding & a custom player model
+
+Load the city in an `<iframe>` and swap the player on foot for any glTF / GLB model by URL (the server must send CORS
+headers). The model downloads alongside the city, so send the URL right after creating the iframe.
+
+```js
+const city = document.querySelector('iframe');
+// set (url null / '' = back to the built-in person); height in metres & yaw in radians are optional
+city.contentWindow.postMessage({ target: 'slop-miami', type: 'setPlayerModel', url: MODEL_URL, requestId: 1 }, '*');
+// read
+city.contentWindow.postMessage({ target: 'slop-miami', type: 'getPlayerModel', requestId: 2 }, '*');
+// the city reports { source: 'slop-miami', type: 'ready' | 'playerModel', url, status, progress, error, ... }
+window.addEventListener('message', (e) => {
+  if (e.data?.source === 'slop-miami') console.log(e.data);
+});
+```
+
+- `status` is `default`, `loading` (with `progress` 0–1), `loaded` or `error` (with `error`).
+- Or give it in the URL: `index.html?player=<model url>&playerHeight=1.78&playerYaw=0`.
+- `?embedOrigin=https://your.site` limits which parent pages may set the model.
+- Models with clips named idle / walk / run / jump are animated by the walking speed; static models bob as they walk.
+  Models over 200k triangles skip the sun shadow to keep the frame rate.
+- `embed-demo.html` is a working example page.
+
 ## Regenerating the city
 
 All geography is generated ahead of time into `js/` from OpenStreetMap:

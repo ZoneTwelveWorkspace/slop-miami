@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Slop Miami embed demo</title>
+  <link rel="icon" href="data:," />
+  <style>
+    :root { color-scheme: dark; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; background: #0c0d10; color: #e8e8ea; display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+    form { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; align-items: center; }
+    input { flex: 1 1 420px; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid #333; background: #16181d; color: inherit; }
+    button { padding: 8px 12px; border-radius: 8px; border: 1px solid #333; background: #23262d; color: inherit; cursor: pointer; }
+    button[type="submit"] { background: #ffbe14; color: #1a1a1a; border-color: #ffbe14; font-weight: 600; }
+    iframe { width: 100%; height: 100%; border: 0; }
+    #status { padding: 0 16px; font-size: 13px; color: #9aa0aa; }
+    pre { margin: 0; padding: 8px 16px; max-height: 22vh; overflow: auto; font-size: 11px; color: #9aa0aa; border-top: 1px solid #222; }
+  </style>
+</head>
+<body>
+  <form id="controls">
+    <input id="model-url" type="url" placeholder="Player model URL (GLB / glTF)" value="https://cdn.youmindassets.com/gen-spatial-model/030f80f2178d0f111609be5b9ac5e9e44d7b388d1df745985cdd6ade16608aa1" />
+    <button type="submit">Set model</button>
+    <button id="read" type="button">Read</button>
+    <button id="reset" type="button">Built-in person</button>
+    <span id="status">Loading the city…</span>
+  </form>
+  <iframe id="city" src="./index.html" allow="fullscreen; gamepad" title="Slop Miami"></iframe>
+  <pre id="log"></pre>
+  <script>
+    // How a page drives the city in an iframe (js/embed-api.js): send { target: 'slop-miami', type, ... }; the city
+    // answers & reports with { source: 'slop-miami', type: 'ready' | 'playerModel', ... }.
+    const city = document.getElementById('city');
+    const url = document.getElementById('model-url');
+    const status = document.getElementById('status');
+    const log = document.getElementById('log');
+    const send = (message) => city.contentWindow.postMessage({ target: 'slop-miami', ...message }, '*');
+    const show = (s) => {
+      const pct = s.status === 'loading' && s.progress != null ? ` ${Math.round(s.progress * 100)}%` : '';
+      status.textContent = `Model: ${s.status}${pct}${s.error ? ` (${s.error})` : ''}`;
+    };
+
+    document.getElementById('controls').addEventListener('submit', (e) => {
+      e.preventDefault();
+      // Can be sent right away: the city keeps it until it has loaded
+      send({ type: 'setPlayerModel', url: url.value.trim(), requestId: Date.now() });
+    });
+    document.getElementById('read').addEventListener('click', () => send({ type: 'getPlayerModel', requestId: Date.now() }));
+    document.getElementById('reset').addEventListener('click', () => send({ type: 'setPlayerModel', url: null }));
+
+    window.addEventListener('message', (e) => {
+      const d = e.data;
+      if (!d || d.source !== 'slop-miami') return;
+      log.textContent = `${new Date().toLocaleTimeString()} ${JSON.stringify(d)}\n` + log.textContent.slice(0, 4000);
+      if (d.type === 'ready') show(d.playerModel);
+      if (d.type === 'playerModel') show(d);
+    });
+  </script>
+</body>
+</html>

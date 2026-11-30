@@ -354,6 +354,22 @@ class ThirdPersonControllerManager {
     return this.entities[this.activeMode];
   }
 
+  /**
+   * The walker's look: an external model (player-model.js loadPlayerModel) in place of the built-in skinned person,
+   * or the built-in person again with null. The model hangs under the walker's root, which follows its position.
+   */
+  setPlayerModel(model) {
+    const p = this.entities.person;
+    if (p.customModel) p.customModel.dispose();
+    p.customModel = model || null;
+    if (model) p.mesh.add(model.object);
+    // The built-in person is drawn by its crowd: empty & hide it while a model stands in
+    p.crowd.begin();
+    if (!model && this.activeMode === 'person') p.crowd.add(p.rig, 0);
+    p.crowd.end();
+    for (const m of p.crowd.meshes) m.visible = !model;
+  }
+
   /** The vehicle within reach of the walking player (body-to-body distance), or null: { type, dist, label } */
   nearestVehicle() {
     const p = this.entities.person;
@@ -1130,10 +1146,14 @@ class ThirdPersonControllerManager {
           const sScale = Math.max(0.45, 1 - Math.max(0, jumpAir) * 0.35);
           p.shadow.scale.set(sScale, sScale, 1);
         }
-        p.rig.update(dt, p.position.x, p.position.z, p.heading, personGround, this, jumpAir);
-        p.crowd.begin();
-        p.crowd.add(p.rig, 0);
-        p.crowd.end();
+        if (p.customModel) {
+          p.customModel.update(dt, p.speed, jumpAir > 0.05);
+        } else {
+          p.rig.update(dt, p.position.x, p.position.z, p.heading, personGround, this, jumpAir);
+          p.crowd.begin();
+          p.crowd.add(p.rig, 0);
+          p.crowd.end();
+        }
       } else if (!p._charHidden) {
         p.rig.placed = false;
         p.crowd.begin();
